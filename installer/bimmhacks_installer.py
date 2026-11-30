@@ -34,7 +34,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.23.0'
+VERSION = '1.24.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -383,8 +383,9 @@ def do_root(action, log, vin=None, ip=None, gateway='auto', arch=None, backup_co
     if flashing and not (vin and re.match(r'^[A-HJ-NPR-Z0-9]{17}$', vin.upper())):
         raise InstallerError('A valid 17-character VIN is needed to flash. Use "Detect VIN", or type it in.')
     if flashing:
-        # the guard that would have prevented the id7-on-id8 brick: refuse a family mismatch before writing
-        assert_arch_matches(log, arch, ip=ip, gateway=gateway)
+        # refuse the two ways a flash bricks a car: a head-unit (id7<->id8) mismatch, and flashing a unit
+        # that is already rooted (a second flash wipes the coding again - the "rooted twice" problem)
+        assert_safe_to_flash(log, action, arch, ip=ip, gateway=gateway)
         log('WARNING: flashing reprograms the head unit and wipes its coding and BMW Digital Key pairings.')
         log('Back up the coding first (BimmerCode / E-Sys). This is a one-time step per car.')
     names = {'status': 'Reading the head unit state (read-only) ...',
@@ -456,9 +457,11 @@ def software_family(major):
     return None
 
 
-def detect_head_unit(log, ip=None, gateway='auto'):
-    """Read-only: read the unit's BTLD software level over ENET and work out its family.
-    -> (family 'id7'|'id8'|None, level string|None). Never writes to the car."""
+def read_unit_state(log, ip=None, gateway='auto'):
+    """Read-only, ONE status read -> dict: family ('id7'|'id8'|None), level, vin, and whether the unit is
+    already rooted. 'rooted' is true when SSH port 22 answers OR the debug DTC B7F8E5 is present - both
+    mean the debug image is already flashed and SSH is live. A stock or a half-flashed/stuck unit shows
+    neither. Never writes to the car."""
     ensure_cryptography(log)
     lines = []
 
@@ -466,18 +469,33 @@ def detect_head_unit(log, ip=None, gateway='auto'):
         lines.append(m)
         log(m)
     run_ssh_root('status', grab, ip=ip, gateway=gateway)
+    text = '\n'.join(lines)
+    fam = level = None
     for m in lines:
         found = _BTLD_LEVEL.search(m)
         if found:
-            return software_family(int(found.group(1))), '%s.%s.%s' % found.groups()
-    return None, None
+            fam, level = software_family(int(found.group(1))), '%s.%s.%s' % found.groups()
+            break
+    port22 = bool(re.search(r'SSH port 22 is open', text))
+    debug = bool(re.search(r'B7F8E5[^\n]*PRESENT', text) or re.search(r'debug/SSH-open state is ON', text))
+    return {'vin': vin_from_output(lines), 'family': fam, 'level': level,
+            'port22': port22, 'debug_dtc': debug, 'rooted': port22 or debug}
 
 
-def assert_arch_matches(log, arch, ip=None, gateway='auto'):
-    """Before flashing, confirm the selected arch's family (id7 vs id8) matches the unit's software
-    level. Read-only; raises InstallerError on a clear id7<->id8 mismatch (the footgun that leaves a
-    unit stuck on the blue programming screen). An unreadable level is a note, not a block."""
-    detected, level = detect_head_unit(log, ip=ip, gateway=gateway)
+def detect_head_unit(log, ip=None, gateway='auto'):
+    """Read-only: the unit's software family + level. -> (family 'id7'|'id8'|None, level|None)."""
+    st = read_unit_state(log, ip=ip, gateway=gateway)
+    return st['family'], st['level']
+
+
+def assert_safe_to_flash(log, action, arch, ip=None, gateway='auto'):
+    """Before flashing, read the unit once and refuse the two ways a flash bricks a car:
+    (1) the selected arch's family does not match the unit (id7<->id8) - wrong image, stuck on the blue
+        screen; (2) 'flash' on a unit that is ALREADY ROOTED - a second flash wipes the coding again.
+    'fix-key' is a deliberate re-flash of a rooted unit, so the already-rooted check is skipped for it.
+    Read-only; raises InstallerError on either. An unreadable unit is a note, not a block."""
+    st = read_unit_state(log, ip=ip, gateway=gateway)
+    detected, level = st['family'], st['level']
     if detected and arch and detected != arch_family(arch):
         raise InstallerError(
             'HEAD-UNIT MISMATCH - not flashing.\n'
@@ -487,10 +505,18 @@ def assert_arch_matches(log, arch, ip=None, gateway='auto'):
             % (level, detected, arch, arch_family(arch), detected.upper(),
                ' - id8-bdc3 for M2/M3/M4/X3M/X4M (S58), id8-bcp for X7 LCI / XM / U-chassis'
                if detected == 'id8' else ''))
+    if action == 'flash' and st['rooted']:
+        raise InstallerError(
+            'ALREADY ROOTED - not flashing again.\n'
+            'This head unit already has our root SSH live (%s), so it has been flashed before. Flashing a '
+            'second time wipes the coding all over again and fixes nothing. If SSH stopped answering, use '
+            '"Enable (repair)" (no flash). A half-flashed / stuck unit does NOT read as rooted, so this does '
+            'not block a recovery re-flash.'
+            % ('SSH port 22 is open' if st['port22'] else 'debug mode is on, DTC B7F8E5'))
     if not detected:
         log('Note: could not read the head unit software level to double-check the arch; continuing with "%s".'
             % (arch or '?'))
-    return detected, level
+    return st
 
 
 # ------------------------------------------------------- coding snapshot (before flashing)
@@ -520,35 +546,6 @@ def do_base_identity(log, vin=None, ip=None, gateway='auto', out_dir=None):
         log('Could not read the unit. Is the ENET cable in, the ignition on, and the car awake?')
         raise InstallerError('The unit identity could not be read over ENET.')
     return next((l.split(': ', 1)[1].strip() for l in lines if l.startswith('Unit profile written to')), out_dir)
-
-
-def do_base_root_force(log, vin=None, ip=None, gateway='auto', backup_confirmed=False):
-    """iDrive 7 Base, EXPERIMENTAL, BRICK RISK: attempt the root flash on an early / base MGU by overriding
-    the BTLD gate (--force), with a longer post-reset wait. The debug image and M7F1 security operands are
-    captured for BTLD 00003F36 only, so on a different bootloader this most often stops at SecurityAccess
-    (no write), but a mismatch that gets further can leave the unit unbootable. Fully separate from the
-    verified Root access path - that path never forces. -> the SSH key path, or None."""
-    require_backup_confirmation('flash', backup_confirmed)
-    if not (vin and re.match(r'^[A-HJ-NPR-Z0-9]{17}$', vin.upper())):
-        raise InstallerError('A valid 17-character VIN is needed to flash. Use "Detect VIN", or type it in.')
-    log('EXPERIMENTAL iDrive 7 Base root attempt - overriding the BTLD gate (--force). BRICK RISK.')
-    log('Keep a coding backup and have E-Sys / ISTA ready for recovery. If this unit is not BTLD 00003F36,')
-    log('the image and security do not match it and this will most likely stop at the security step.')
-    # even the forced base path is id7-only: refuse it on an id8 unit (036.xxx), which it would brick
-    assert_arch_matches(log, 'id7', ip=ip, gateway=gateway)
-    code = run_ssh_root('flash', log, vin=vin, ip=ip, gateway=gateway, arch='id7',
-                        persist=True, force=True, restart_wait=40)
-    if code:
-        raise InstallerError('The base root attempt did not complete (exit %d; see the log above). Read the '
-                             'log: a stop at SecurityAccess means the unit is a different type - no write was made.' % code)
-    key = newest_enrolled_key(vin)
-    if key:
-        log('Root SSH is enabled. The car SSH key is: %s' % key)
-        return key
-    log('Done, but no SSH key file was found under %s.' % SSHROOT_ENROLL)
-    return None
-
-
 def _run_coding(args, log, gateway='auto', ip=None, arch='id7'):
     """Run coding_backup.py (a subprocess, like the root tool) and stream it. -> (exit code, lines)."""
     ensure_cryptography(log)
@@ -2109,73 +2106,6 @@ def run_gui():
     vr2 = row(c1b, pady=(0, 12))
     button(vr2, 'Restore coding (experimental)', lambda: on_restore(False), style='Danger.TButton')
 
-    # ======================================================= 1b. iDrive 7 Base (early MGU)
-    p5 = section('iDrive 7 Base')
-    l5, r5c = two_up(p5, (3, 2))
-    c5 = card(l5, pady=(0, 10), padx=(22, 6))
-    kicker(c5, 'Early / base MGU  ·  experimental')
-    title(c5, 'iDrive 7 Base (early MGU)')
-    para(c5, 'For the earliest MGU iDrive 7 units (e.g. pre-LCI F90 M5, 2019-2020) where root does not take. '
-             'These share the SAME supported bootloader (BTLD 00003F36) as the verified cars - so the flash is '
-             'not refused - but their MGU hardware (HWEL) and software level are older, which can stop root '
-             'from working. This tab is separate and never changes how the verified cars (2023 G87 iDrive 8, '
-             '2023 X3M40i iDrive 7) are rooted.', wrap=470)
-    notice(c5, 'Start with "Identify unit" (read-only): it shows the HWEL and software level and compares '
-               'them to the verified car. If it reads early / base, try the normal Root access flash and send '
-               'the log + the saved profile. "Attempt root (force)" is only for a unit whose bootloader id is '
-               'actually different, and is a BRICK-RISK long shot.', wrap=470)
-    base_backup = tk.BooleanVar(value=False)
-
-    def open_profiles():
-        os.makedirs(BASE_PROFILE_DIR, exist_ok=True)
-        _open_path(BASE_PROFILE_DIR)
-
-    def on_base_identity():
-        vin, _, ip, _ = conn_values()
-        start(lambda: do_base_identity(log, vin=vin or None, ip=ip or None),
-              'Unit identity read - see the activity log, and the saved profile in base-profiles/.')
-
-    def on_base_root():
-        vin, _, ip, _ = conn_values()
-        if not base_backup.get():
-            messagebox.showwarning('iDrive 7 Base', 'Tick the coding-backup confirmation first - a flash wipes '
-                                   'the coding, and this is a brick-risk attempt.')
-            return
-        if not messagebox.askokcancel('iDrive 7 Base - BRICK RISK',
-                'EXPERIMENTAL force-root of an early / base MGU.\n\nThe debug image and security are built for '
-                'BTLD 00003F36. On a different bootloader this usually stops at the security step (no write is '
-                'made), but a mismatch that gets further can leave the unit UNBOOTABLE.\n\nDo this only on a car '
-                'you own and are willing to risk, with E-Sys / ISTA ready for recovery. Continue?', icon='warning'):
-            return
-        def w():
-            key = do_base_root_force(log, vin=vin or None, ip=ip or None, backup_confirmed=True)
-            if key:
-                ui_set(key_var, key)
-                got = ip_from_key(key)
-                if got:
-                    ui_set(ip_var, got)
-                set_chip('Base rooted (forced)', 'good')
-        start(w, 'Base root attempt finished - see the activity log.')
-
-    bi1 = row(c5, pady=(10, 4))
-    button(bi1, 'Identify unit (read-only)', on_base_identity, style='Accent.TButton')
-    button(bi1, 'Open profiles folder', open_profiles)
-    bchk = row(c5, pady=(8, 0))
-    ttk.Checkbutton(bchk, variable=base_backup,
-                    text='I have a coding backup (this tool, BimmerCode / E-Sys or Autel)').pack(side='left', padx=4)
-    bi2 = row(c5, pady=(4, 12))
-    button(bi2, 'Attempt root (force - brick risk)', on_base_root, style='Danger.TButton')
-
-    # ---- right: why it fails ---------------------------------------------------------------------
-    c5b = card(r5c, pady=(0, 10), padx=(6, 22))
-    kicker(c5b, 'Why it fails')
-    title(c5b, 'Same bootloader, older hardware')
-    para(c5b, 'The gate only checks the bootloader id, and a test 2020 F90 M5 has the SAME one (00003F36), so '
-              'the flash is not refused - it uses the same fixed image and security. What differs is the '
-              'SOFTWARE LEVEL (016.018 vs 030.016): the signed root key the unit trusts lives in that software, '
-              'so root LOGIN is the likely sticking point - "Fix refusing key". HWEL (00005F34 vs 00009537) just '
-              'marks it as the older / base hardware. Send a real flash log to settle flash-vs-login.', wrap=320)
-
     # ======================================================= 2. App Store
     p2 = section('App Store')
     l2, r2c = two_up(p2, (3, 2))
@@ -2533,7 +2463,7 @@ def main(argv=None):
                     choices=['gui',
                              'root-status', 'root-flash', 'root-enable', 'root-fix-key', 'root-disable',
                              'root-enter-prog', 'root-exit-prog',
-                             'detect-vin', 'base-identity', 'base-root',
+                             'detect-vin', 'base-identity',
                              'backup-coding', 'preflight-coding', 'verify-coding', 'restore-coding',
                              'test', 'store-install', 'restart-head-unit', 'mgu-check',
                              'bridge-probe', 'bridge-install', 'bridge-status', 'bridge-log', 'bridge-uninstall', 'bridge-car-probe',
@@ -2627,9 +2557,6 @@ def main(argv=None):
             return
         if a.action == 'base-identity':
             do_base_identity(log, vin=a.vin, ip=a.ip, gateway=a.gateway, out_dir=a.out)
-            return
-        if a.action == 'base-root':
-            do_base_root_force(log, vin=a.vin, ip=a.ip, gateway=a.gateway, backup_confirmed=a.confirm_backup)
             return
         if a.action == 'backup-coding':
             do_backup_coding(log, vin=a.vin, ip=a.ip, gateway=a.gateway, arch=a.arch, out_dir=a.out, no_ncd=a.no_ncd)

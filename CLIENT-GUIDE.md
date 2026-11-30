@@ -8,9 +8,9 @@ Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
    car's own screen (RideTube, cluster/HUD maps, IterioDev's car-apps, and your own repo).
 
 Apps are **not** built on the PC any more: they come from the on-car Store. The installer window has
-tabs — **One-click → Root access → iDrive 7 Base → App Store → Wireless Bridge → Credits.** **One-click**
-does the whole job from one screen (see below); the other tabs are the same steps one button at a time. (iDrive 7 Base and
-Wireless Bridge are experimental; most cars only need Root access and App Store.) The **Car** panel at the
+tabs — **One-click → Root access → App Store → Wireless Bridge → Credits.** **One-click**
+does the whole job from one screen (see below); the other tabs are the same steps one button at a time.
+(Wireless Bridge is experimental; most cars only need One-click, or Root access + App Store.) The **Car** panel at the
 top (VIN, head unit, root SSH key, IP address) is shared, and the **Activity** log at the bottom shows
 what every button did.
 
@@ -127,27 +127,6 @@ write it back:
 > **Experimental.** A wrong coding write can leave the HMI partly-coded. Keep **BimmerCode / E-Sys /
 > Autel** ready — the saved `.ncd` files load straight into E-Sys — and prefer them if you are unsure.
 > Pick the backup with **Browse** (the latest is filled in for you).
-
-## iDrive 7 Base (early MGU)
-
-Some of the **earliest MGU iDrive 7 units** — for example a pre-LCI **F90 M5 (2019-2020)** — fail to root
-even though the Root access tab accepts them. A test unit shows why: it reports the **same** supported
-bootloader (**BTLD `00003F36`**) as the verified cars, so the flash is **not** refused — but its MGU
-**hardware** (HWEL `00005F34` vs the verified `00009537`) and its **software level** (`016.018` vs
-`030.016`) are older, and the root tool's debug image was captured on the newer hardware. This tab is
-**separate** and never changes how those verified cars are rooted.
-
-- **Identify unit (read-only)** — reads the unit's software versions (SVK), shows its **BTLD**, **MGU
-  hardware (HWEL)** and **software level**, and compares them to a verified iDrive 7 car. It writes a
-  profile to `base-profiles/`. If it reads *early / base*, the next step is to **run the normal Root access
-  flash and send that log plus the profile** — login refused after port 22 opens is a *Fix refusing key*
-  case; a flash that fails means the base hardware needs its own capture. **Open profiles folder** opens
-  that folder.
-- **Attempt root (force — brick risk)** — experimental, and only meaningful for a unit whose **bootloader
-  id is actually different** (not the usual base case, which the gate already passes). It overrides the
-  bootloader check and tries the standard image; it will most often stop at the security step with nothing
-  written, but a mismatch that gets further can leave the unit **unbootable**. Only on a car you own and
-  are willing to risk, with **E-Sys / ISTA** ready; it requires the coding-backup and a brick-risk confirm.
 
 ## App Store
 

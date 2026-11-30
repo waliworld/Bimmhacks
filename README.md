@@ -46,12 +46,12 @@ gates. Build and use: [docs/POCKET.md](docs/POCKET.md) (`installer/pocket_server
 <td width="50%"><img src="installer/screenshots/02-root-access.png" alt="Root access"><br><sub><b>Root access.</b> The same steps one button at a time: back up the coding, detect the head unit, flash + enable SSH; Fix blue screen; the coding-restore card on the right.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="installer/screenshots/03-idrive7-base.png" alt="iDrive 7 Base"><br><sub><b>iDrive 7 Base.</b> Early / base MGU units: a read-only identity diagnostic and a gated, experimental force-root — separate from the verified path.</sub></td>
-<td width="50%"><img src="installer/screenshots/04-app-store.png" alt="App Store"><br><sub><b>App Store.</b> Install the on-car Store and restart the head unit; Diagnose coding / Install anyway; add RideTube or your own repo as a source.</sub></td>
+<td width="50%"><img src="installer/screenshots/03-app-store.png" alt="App Store"><br><sub><b>App Store.</b> Install the on-car Store and restart the head unit; Diagnose coding / Install anyway; add RideTube or your own repo as a source.</sub></td>
+<td width="50%"><img src="installer/screenshots/04-wireless-bridge.png" alt="Wireless Bridge"><br><sub><b>Wireless Bridge.</b> Deploy the BeeM-Flash root helper and run its read-only probes (experimental; access-code gated).</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="installer/screenshots/05-wireless-bridge.png" alt="Wireless Bridge"><br><sub><b>Wireless Bridge.</b> Deploy the BeeM-Flash root helper and run its read-only probes (experimental; access-code gated).</sub></td>
-<td width="50%"><img src="installer/screenshots/06-credits.png" alt="Credits"><br><sub><b>Credits.</b> The people and projects behind every part.</sub></td>
+<td width="50%"><img src="installer/screenshots/05-credits.png" alt="Credits"><br><sub><b>Credits.</b> The people and projects behind every part.</sub></td>
+<td width="50%"></td>
 </tr>
 </table>
 
@@ -71,12 +71,6 @@ Six tabs. **One-click** does the whole job from one screen; the other tabs are t
   tool). **Fix blue screen** recovers a unit stuck in programming mode. The card on the right is the
   experimental **coding restore** — Verify / Dry run / Restore, which can write the captured coding (NCD)
   back after a flash and read it back to check.
-- **iDrive 7 Base.** For the earliest MGU iDrive 7 units (e.g. pre-LCI F90 M5, 2019-2020) where root does
-  not take. They share the **same supported bootloader** (BTLD `00003F36`) as the verified cars — so the
-  flash is *not* refused — but their MGU **hardware** (HWEL, e.g. `00005F34` vs `00009537`) and **software
-  level** (`016.018` vs `030.016`) are older, which is what stops root. **Identify unit** (read-only) shows
-  the HWEL and software level and compares them to the verified car, saving a profile. This tab is fully
-  separate and never changes how the verified cars (2023 G87 iDrive 8, 2023 X3M40i iDrive 7) are rooted.
 - **App Store.** Install the on-car MGU **App Store** (its renderer and internet uplink, each explained),
   and the installer restarts the head unit for you so the Store comes up. Add **RideTube** (and your own
   repo) to it in one click — from there every app installs on the car, from the Store.
@@ -163,8 +157,7 @@ python3 installer/bimmhacks_installer.py restore-coding --backup <backup.json> -
 python3 installer/bimmhacks_installer.py restore-coding --backup <backup.json> --confirm-restore  # EXPERIMENTAL write-back
 python3 installer/bimmhacks_installer.py root-flash --vin <VIN> --confirm-backup   # enable root SSH (ENET); refuses without the flag
 python3 installer/bimmhacks_installer.py root-exit-prog --ip <ip>   # recovery: leave programming mode (stuck blue screen); no flash
-python3 installer/bimmhacks_installer.py base-identity --out base-profiles   # iDrive 7 Base: read-only BTLD / SVK readout + profile
-python3 installer/bimmhacks_installer.py base-root --vin <VIN> --confirm-backup   # iDrive 7 Base: EXPERIMENTAL force-root (brick risk)
+python3 installer/bimmhacks_installer.py base-identity --out base-profiles   # read-only BTLD / HWEL / SVK readout + saved profile (for odd units)
 python3 installer/bimmhacks_installer.py store-install --key <id_rsa> --restart    # install the App Store, restart the head unit
 python3 installer/bimmhacks_installer.py restart-head-unit --key <id_rsa>          # restart it (the Store only starts after one)
 python3 installer/bimmhacks_installer.py install-ridetube --key <id_rsa>           # add RideTube to the Store's sources

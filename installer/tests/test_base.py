@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""iDrive 7 Base: the read-only identity diagnostic and the (gated) force-root path, against the FAKE
-car. No real vehicle, no writes.
+"""The read-only unit-identity diagnostic (base-identity), against the FAKE car. No real vehicle, no writes.
 
     python3 installer/tests/test_base.py
 
 What it proves:
   - the identity readout reports the unit's BTLD and whether it is the supported MGU type (00003F36);
-  - an early / base MGU (a different BTLD) is reported as unsupported, and a profile is saved;
-  - the identity read is READ-ONLY (it only ever sends 0x22 reads);
-  - the experimental force-root refuses without a coding-backup confirmation and without a valid VIN,
-    i.e. it can never touch the car by accident.
+  - an early / base MGU (the same BTLD, different HWEL) is still recognised, and a profile is saved;
+  - a different bootloader id is reported as unsupported;
+  - the identity read is READ-ONLY (it only ever sends 0x22 reads).
 """
 import os
 import sys
@@ -118,17 +116,6 @@ class Identity(unittest.TestCase):
         self.assertIn('early / base MGU', verdict(BASE_SVK))
         self.assertIn('outside the root tool', verdict(UNSUPPORTED_SVK))
 
-
-class ForceRootGate(unittest.TestCase):
-    """The experimental force-root must never reach the car without the two gates."""
-
-    def test_refuses_without_a_backup_confirmation(self):
-        with self.assertRaises(bi.InstallerError):
-            bi.do_base_root_force(quiet, vin=VIN, ip='127.0.0.1', gateway='127.0.0.1', backup_confirmed=False)
-
-    def test_refuses_without_a_valid_vin(self):
-        with self.assertRaises(bi.InstallerError):
-            bi.do_base_root_force(quiet, vin='NOPE', ip='127.0.0.1', gateway='127.0.0.1', backup_confirmed=True)
 
 
 if __name__ == '__main__':

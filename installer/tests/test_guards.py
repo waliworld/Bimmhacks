@@ -112,12 +112,23 @@ class FlashNeedsBackupConfirmation(unittest.TestCase):
             self.assertNotIn(0x27, car.services(), 'no security access in a status read')
 
     def test_confirmed_flash_does_start(self):
-        # the gate opens with the flag AND a matching head unit (FakeCar is id7, so --arch id7): the car then
-        # sees the flash sequence begin (the fake car does not implement flashing, so the run itself fails -
-        # what matters is that it was allowed to start)
-        with FakeCar() as car:
+        # the gate opens with the flag, a matching head unit (FakeCar is id7), AND a not-yet-rooted unit
+        # (debug_on=False): the car then sees the flash sequence begin (the fake car does not implement
+        # flashing, so the run itself fails - what matters is that it was allowed to start)
+        with FakeCar(debug_on=False) as car:
             cli('root-flash', '--vin', VIN, '--gateway', '127.0.0.1', '--confirm-backup', '--arch', 'id7')
             self.assertIn(0x10, car.services())      # DiagnosticSessionControl: the flash sequence started
+
+    def test_already_rooted_unit_is_not_flashed_again(self):
+        # the "rooted twice" bug: a unit whose debug/SSH is already live must not be flashed a second time
+        # (a second flash wipes the coding again). debug_on -> the B7F8E5 DTC is present -> already rooted.
+        with FakeCar(debug_on=True) as car:
+            r = cli('root-flash', '--vin', VIN, '--gateway', '127.0.0.1', '--ip', '127.0.0.1',
+                    '--confirm-backup', '--arch', 'id7')
+            self.assertEqual(r.returncode, 1)
+            self.assertIn('ALREADY ROOTED', r.stderr)
+            self.assertNotIn(0x27, car.services(), 'no SecurityAccess on an already-rooted refusal')
+            self.assertNotIn(0x34, car.services(), 'no download on an already-rooted refusal')
 
 
 class OtherGuards(unittest.TestCase):
@@ -154,23 +165,33 @@ class ArchDetection(unittest.TestCase):
         self.assertEqual(bi.arch_family('id8-bcp'), 'id8')
         self.assertEqual(bi.arch_family(None), 'id7')
 
-    def test_assert_refuses_id7_on_id8_but_allows_matching_id8(self):
-        real = bi.detect_head_unit
-        bi.detect_head_unit = lambda log, ip=None, gateway='auto': ('id8', '036.010.043')
-        self.addCleanup(setattr, bi, 'detect_head_unit', real)
+    def fake_state(self, **over):
+        st = {'family': None, 'level': None, 'vin': None, 'port22': False, 'debug_dtc': False, 'rooted': False}
+        st.update(over)
+        real = bi.read_unit_state
+        bi.read_unit_state = lambda log, ip=None, gateway='auto': st
+        self.addCleanup(setattr, bi, 'read_unit_state', real)
+
+    def test_refuses_id7_on_id8_but_allows_matching_id8(self):
+        self.fake_state(family='id8', level='036.010.043')
         with self.assertRaises(bi.InstallerError) as cm:
-            bi.assert_arch_matches(lambda m: None, 'id7')
+            bi.assert_safe_to_flash(lambda m: None, 'flash', 'id7')
         self.assertIn('MISMATCH', str(cm.exception))
         self.assertIn('id8-bdc3', str(cm.exception))      # the guidance names the right family
-        bi.assert_arch_matches(lambda m: None, 'id8-bdc3')  # a matching id8 variant must not raise
+        bi.assert_safe_to_flash(lambda m: None, 'flash', 'id8-bdc3')  # matching + not rooted: must not raise
 
     def test_unreadable_level_is_a_note_not_a_block(self):
-        real = bi.detect_head_unit
-        bi.detect_head_unit = lambda log, ip=None, gateway='auto': (None, None)
-        self.addCleanup(setattr, bi, 'detect_head_unit', real)
+        self.fake_state()
         msgs = []
-        bi.assert_arch_matches(msgs.append, 'id7')         # must not raise when the level can't be read
+        bi.assert_safe_to_flash(msgs.append, 'flash', 'id7')  # must not raise when the level can't be read
         self.assertTrue(any('could not read' in m for m in msgs))
+
+    def test_already_rooted_blocks_flash_but_not_fix_key(self):
+        self.fake_state(family='id7', level='030.016.002', port22=True, rooted=True)
+        with self.assertRaises(bi.InstallerError) as cm:
+            bi.assert_safe_to_flash(lambda m: None, 'flash', 'id7')
+        self.assertIn('ALREADY ROOTED', str(cm.exception))
+        bi.assert_safe_to_flash(lambda m: None, 'fix-key', 'id7')  # fix-key deliberately re-flashes a rooted unit
 
     def test_btld_level_regex_parses_a_status_line(self):
         line = ('SVK: HWEL 00007EC7_001.002.001, BTLD 00003F36_036.010.043, SWFL 00005CC5_036.010.004, '
