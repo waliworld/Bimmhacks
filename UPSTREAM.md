@@ -168,7 +168,7 @@ This project bundles three upstream repositories, each copied unchanged except w
   get into the Store. `installer/tests/test_store_updater.py` runs it against the **real** mgu-updater
   from a checkout of mgu-store pinned in `installer/tests/MGU_STORE_COMMIT` (`updater_harness.js` starts
   it on a throw-away layout; nothing is vendored or shipped).
-- `installer/screenshots/` holds screenshots of the window's three tabs (plus an overview), made by
+- `installer/screenshots/` holds screenshots of the window's six tabs (plus an overview), made by
   `installer/tests/desktop_shots.py`, which opens the real window under Xvfb and captures each tab
   (developer tool; not shipped).
 - `installer/pocket_server.py` + `installer/pocket/` is **Bimmhacks Pocket**: the same installer

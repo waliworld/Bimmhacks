@@ -42,21 +42,30 @@ gates. Build and use: [docs/POCKET.md](docs/POCKET.md) (`installer/pocket_server
 
 <table>
 <tr>
-<td width="50%"><img src="installer/screenshots/01-root-access.png" alt="Root access"><br><sub><b>Root access.</b> Back up the coding, flash + enable SSH; the experimental coding-restore card is on the right.</sub></td>
-<td width="50%"><img src="installer/screenshots/02-idrive7-base.png" alt="iDrive 7 Base"><br><sub><b>iDrive 7 Base.</b> Early / base MGU units (a different bootloader): a read-only identity diagnostic and a gated, experimental force-root — separate from the verified path.</sub></td>
+<td width="50%"><img src="installer/screenshots/01-one-click.png" alt="One-click"><br><sub><b>One-click.</b> Identify the car, tick the steps, Run all: backup → flash → restore coding → App Store. Every backup for every car on the right, with Verify / Dry run / Restore.</sub></td>
+<td width="50%"><img src="installer/screenshots/02-root-access.png" alt="Root access"><br><sub><b>Root access.</b> The same steps one button at a time: back up the coding, detect the head unit, flash + enable SSH; Fix blue screen; the coding-restore card on the right.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="installer/screenshots/03-app-store.png" alt="App Store"><br><sub><b>App Store.</b> Install the on-car Store and restart the head unit; add RideTube or your own repo as a source.</sub></td>
-<td width="50%"><img src="installer/screenshots/04-wireless-bridge.png" alt="Wireless Bridge"><br><sub><b>Wireless Bridge.</b> Deploy the BeeM-Flash root helper and run its read-only probes (experimental; access-code gated).</sub></td>
+<td width="50%"><img src="installer/screenshots/03-idrive7-base.png" alt="iDrive 7 Base"><br><sub><b>iDrive 7 Base.</b> Early / base MGU units: a read-only identity diagnostic and a gated, experimental force-root — separate from the verified path.</sub></td>
+<td width="50%"><img src="installer/screenshots/04-app-store.png" alt="App Store"><br><sub><b>App Store.</b> Install the on-car Store and restart the head unit; Diagnose coding / Install anyway; add RideTube or your own repo as a source.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="installer/screenshots/05-credits.png" alt="Credits"><br><sub><b>Credits.</b> The people and projects behind every part.</sub></td>
-<td width="50%"></td>
+<td width="50%"><img src="installer/screenshots/05-wireless-bridge.png" alt="Wireless Bridge"><br><sub><b>Wireless Bridge.</b> Deploy the BeeM-Flash root helper and run its read-only probes (experimental; access-code gated).</sub></td>
+<td width="50%"><img src="installer/screenshots/06-credits.png" alt="Credits"><br><sub><b>Credits.</b> The people and projects behind every part.</sub></td>
 </tr>
 </table>
 
-Five tabs, worked left to right:
+Six tabs. **One-click** does the whole job from one screen; the other tabs are the same steps one at a time:
 
+- **One-click.** **Identify car** (read-only) fills the VIN and the head unit from one status read. Tick what
+  to do and **Run all**: it backs up the coding, flashes + enables SSH, writes the coding back, restarts the
+  head unit and installs the App Store — in that order, through the same guarded actions as the single
+  buttons (backup gate, head-unit mismatch refusal, VIN + CAFD match on restore). It stops at the first
+  problem and lists what is done and what is left. A backup that holds only coding *versions* (no coding
+  data) is never "restored": that step becomes a to-do (code by FA) and the Store waits for it. The
+  **Backups** list on the right holds every backup for every car, with Verify / Dry run / Restore / Open
+  folder. Command line: `full-setup --yes-flash [--arch …] [--no-flash] [--no-restore] [--no-store]` and
+  `list-backups`.
 - **Root access.** Detect the VIN by broadcast, **back up the coding** over ENET, then **Flash + enable
   SSH** — which forces a backup first (take one now, or confirm a warning that you have one from another
   tool). **Fix blue screen** recovers a unit stuck in programming mode. The card on the right is the

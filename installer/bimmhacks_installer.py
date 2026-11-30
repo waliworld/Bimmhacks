@@ -23,6 +23,9 @@ Status and "back to stock" (restore) work the same way.
     python bimmhacks_installer.py test|status|restore --key id_rsa [--ip ...]
     python bimmhacks_installer.py root-status|root-flash|root-enable|root-fix-key [--vin ...] [--ip ...]
     python bimmhacks_installer.py store-install --key id_rsa [--ip ...]
+    python bimmhacks_installer.py full-setup --yes-flash [--vin ...] [--arch id7|id8-bdc3|id8-bcp]
+                                  [--no-flash] [--no-restore] [--no-store]   # one-click: backup -> flash -> restore -> Store
+    python bimmhacks_installer.py list-backups    # every coding backup, every car
     python bimmhacks_installer.py apps            # list the apps
 
 Needs Python 3.6+, Node.js 14+ and the OpenSSH client (built into Windows 10/11, macOS, Linux).
@@ -31,7 +34,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.22.0'
+VERSION = '1.23.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -1342,6 +1345,195 @@ RESTART_NOTE = ('\n\nIf the Store is not on the car yet, or has not started, the
                 '(about two minutes, the screens go dark) so it can. Park the car and keep the ignition on.')
 
 
+# ------------------------------------------------------------- one-click: everything in one place
+
+def backup_when(taken):
+    """'20261128T191502Z' -> '26-11-28 19:15' (anything else is shown as it is)."""
+    m = re.match(r'^\d{2}(\d{2})(\d{2})(\d{2})T(\d{2})(\d{2})', taken or '')
+    return '%s-%s-%s %s:%s' % m.groups() if m else (taken or '')
+
+
+def list_coding_backups(out_dir=None):
+    """Every coding backup in the folder, newest first -> [{path, vin, taken, cafds, ncd, arch}]."""
+    out_dir = out_dir or CODING_BACKUP_DIR
+    rows = []
+    if not os.path.isdir(out_dir):
+        return rows
+    for n in os.listdir(out_dir):
+        if not (n.startswith('coding-backup-') and n.endswith('.json')):
+            continue
+        path = os.path.join(out_dir, n)
+        try:
+            with open(path, encoding='utf-8') as f:
+                b = json.load(f)
+        except (OSError, ValueError):
+            continue
+        rows.append({'path': path, 'vin': b.get('vin') or 'unknown', 'taken': b.get('taken') or '',
+                     'cafds': len(b.get('cafd') or []), 'ncd': bool(b.get('ncd_captured')),
+                     'arch': b.get('arch') or ''})
+    rows.sort(key=lambda r: (r['taken'], r['path']), reverse=True)
+    return rows
+
+
+def identify_car(log, gateway='auto'):
+    """Read-only, ONE status read: -> (vin|None, family 'id7'|'id8'|None, level|None, suggested arch|None).
+    id8 suggests id8-bdc3 (M2/M3/M4/X3M/X4M); X7 LCI / XM / U-chassis cars need id8-bcp instead."""
+    ensure_cryptography(log)
+    lines = []
+
+    def grab(m):
+        lines.append(m)
+        log(m)
+    run_ssh_root('status', grab, gateway=gateway)
+    vin = vin_from_output(lines)
+    fam = level = None
+    for m in lines:
+        found = _BTLD_LEVEL.search(m)
+        if found:
+            fam, level = software_family(int(found.group(1))), '%s.%s.%s' % found.groups()
+            break
+    return vin, fam, level, ({'id8': 'id8-bdc3', 'id7': 'id7'}.get(fam))
+
+
+ONE_CLICK_STEPS = ('backup', 'flash', 'restore', 'store')
+STEP_NAMES = {'backup': 'Back up coding', 'flash': 'Flash + enable SSH', 'restore': 'Restore coding',
+              'store': 'Install App Store'}
+
+
+def one_click_summary(results):
+    """[(step, status, note)] -> the human summary the log and the dialog show."""
+    marks = {'done': 'DONE  ', 'failed': 'FAILED', 'skipped': 'skip  ', 'manual': 'TO DO ', 'not run': '  -   '}
+    return '\n'.join('%s  %s%s' % (marks.get(st, st), STEP_NAMES.get(k, k), (' - ' + note) if note else '')
+                     for k, st, note in results)
+
+
+def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
+    """One-click: back up coding -> flash + enable SSH -> restore coding -> restart -> App Store, in order.
+    steps: the subset of ONE_CLICK_STEPS to run (the backup always runs before a flash). Stops at the
+    first failure and says exactly what is done and what is left. -> Done(summary).
+
+    Safety is the same as the single buttons, because it CALLS them: the flash still goes through
+    do_root (backup gate, head-unit mismatch guard, VIN check), and the restore only writes coding this
+    tool read from this car (CAFD versions + VIN must match)."""
+    steps = set(steps or ())
+    if 'flash' in steps:
+        steps.add('backup')
+    if not steps:
+        raise InstallerError('Tick at least one step.')
+    if ('flash' in steps or 'restore' in steps) and not (vin and re.match(r'^[A-HJ-NPR-Z0-9]{17}$', vin.upper())):
+        raise InstallerError('A valid 17-character VIN is needed. Click "Identify car" (or type it in).')
+    if 'flash' in steps and not arch:
+        raise InstallerError('Pick the head unit first: click "Identify car", or choose id7 / id8-bdc3 / id8-bcp.')
+    results = [(k, 'not run', '') for k in ONE_CLICK_STEPS]
+    state = {'backup_json': None, 'ncd': False, 'key': None, 'ip': None}
+
+    def mark(k, st, note=''):
+        results[ONE_CLICK_STEPS.index(k)] = (k, st, note)
+
+    def stop(k, err):
+        mark(k, 'failed', str(err).split('\n')[0][:160])
+        for j, (kk, st, _) in enumerate(results):
+            if st == 'not run' and kk not in steps:
+                results[j] = (kk, 'skipped', '')
+        text = one_click_summary(results)
+        log('')
+        log('ONE-CLICK STOPPED at "%s". Nothing after it was run.' % STEP_NAMES[k])
+        for line in text.split('\n'):
+            log('  ' + line)
+        raise InstallerError('Stopped at "%s": %s\n\n%s' % (STEP_NAMES[k], err, text))
+
+    for k in ONE_CLICK_STEPS:
+        if k not in steps:
+            mark(k, 'skipped')
+    log('ONE-CLICK SETUP for %s (head unit %s): %s' % (vin or '?', arch or '?',
+        ' -> '.join(STEP_NAMES[k] for k in ONE_CLICK_STEPS if k in steps)))
+
+    if 'backup' in steps:
+        log('')
+        log('== 1/4  Back up coding')
+        try:
+            txt = do_backup_coding(log, vin=vin, gateway=gateway, arch=arch or 'id7')
+        except InstallerError as e:
+            stop('backup', e)
+        bj = (txt[:-4] + '.json') if txt and txt.endswith('.txt') else latest_coding_backup(vin=vin)
+        state['backup_json'] = bj if bj and os.path.isfile(bj) else None
+        if state['backup_json']:
+            try:
+                with open(state['backup_json'], encoding='utf-8') as f:
+                    state['ncd'] = bool(json.load(f).get('ncd_captured'))
+            except (OSError, ValueError):
+                state['ncd'] = False
+        mark('backup', 'done', ('coding data captured' if state['ncd'] else 'versions only - no coding data')
+             + (' (%s)' % os.path.basename(state['backup_json']) if state['backup_json'] else ''))
+
+    if 'flash' in steps:
+        log('')
+        log('== 2/4  Flash + enable SSH')
+        try:
+            state['key'] = do_root('flash', log, vin=vin, gateway=gateway, arch=arch, backup_confirmed=True)
+        except InstallerError as e:
+            stop('flash', e)
+        state['ip'] = ip_from_key(state['key']) if state['key'] else None
+        mark('flash', 'done', 'root SSH on' + (' at %s' % state['ip'] if state['ip'] else ''))
+
+    if 'restore' in steps:
+        log('')
+        log('== 3/4  Restore coding')
+        bj = state['backup_json'] or latest_coding_backup(vin=vin)
+        ncd = state['ncd']
+        if bj and not state['backup_json']:
+            try:
+                with open(bj, encoding='utf-8') as f:
+                    ncd = bool(json.load(f).get('ncd_captured'))
+            except (OSError, ValueError):
+                ncd = False
+        if not bj or not ncd:
+            mark('restore', 'manual', 'the unit did not hand over its coding data - code HU_MGU by FA in '
+                 'E-Sys / BimmerCode, then fully power-cycle the car')
+            log('No coding data (NCD) was captured, so it cannot be written back from here. Code HU_MGU by FA')
+            log('(vehicle order) in E-Sys / BimmerCode, fully power-cycle the car, then run Install App Store.')
+            if 'store' in steps:
+                mark('store', 'manual', 'run it after the coding is restored and the car power-cycled')
+                log('')
+                log(one_click_summary(results))
+                return Done('Root is done. Restore the coding (code by FA), power-cycle, then install the App Store.'
+                            '\n\n' + one_click_summary(results))
+        else:
+            try:
+                do_restore_coding(log, bj, gateway=gateway, arch=arch or 'id7', confirm=True)
+            except InstallerError as e:
+                stop('restore', e)
+            mark('restore', 'done', os.path.basename(bj))
+
+    if 'store' in steps:
+        log('')
+        log('== 4/4  Install App Store')
+        key = state['key'] or newest_enrolled_key(vin)
+        ip = state['ip'] or (ip_from_key(key) if key else None) or DEFAULT_IP
+        if not key:
+            stop('store', InstallerError('No car SSH key found - the car must be rooted first.'))
+        try:
+            if node is None:
+                node = find_node()
+            if not node:
+                raise InstallerError('Node.js is not installed: get the LTS version from https://nodejs.org/')
+            if 'restore' in steps and results[ONE_CLICK_STEPS.index('restore')][1] == 'done':
+                # the Store's coding check reads an in-memory copy that only refreshes on a restart
+                log('Restarting the head unit so it picks up the restored coding ...')
+                do_restart_head_unit(ip, key, log=log)
+            do_store_install(node, ip, key, log=log, restart=True, ssh=ssh or find_ssh())
+        except InstallerError as e:
+            stop('store', e)
+        mark('store', 'done', 'open Apps > Store on the car')
+
+    text = one_click_summary(results)
+    log('')
+    log('ONE-CLICK FINISHED:')
+    for line in text.split('\n'):
+        log('  ' + line)
+    return Done('One-click finished.\n\n' + text)
+
+
 def run_gui():
     import tkinter as tk
     from tkinter import ttk, filedialog, messagebox
@@ -1401,7 +1593,7 @@ def run_gui():
     tk.Frame(hi, bg=ACCENT, width=10, height=10).pack(side='left', pady=(5, 0))
     tk.Label(hi, text='Bimmhacks', bg=PANEL, fg=INK, font=font(15, 'bold')).pack(side='left', padx=(10, 12))
     tk.Frame(hi, bg=LINE, width=1, height=20).pack(side='left', pady=(3, 0))
-    tk.Label(hi, text='Root access  ·  Coding backup  ·  App Store  ·  Bridge  ·  BMW iDrive 7 and 8', bg=PANEL, fg=MUTED, font=font(10)).pack(side='left', padx=(12, 0), pady=(3, 0))
+    tk.Label(hi, text='One-click  ·  Root access  ·  Backup & restore  ·  App Store  ·  BMW iDrive 7 and 8', bg=PANEL, fg=MUTED, font=font(10)).pack(side='left', padx=(12, 0), pady=(3, 0))
     tk.Label(hi, text='by Mr. Wali', bg=PANEL, fg=ACCENT, font=font(10, 'bold')).pack(side='right', pady=(3, 0))
     tk.Frame(root, bg=LINE, height=1).pack(fill='x')
 
@@ -1583,6 +1775,160 @@ def run_gui():
                 log('ERROR: %s: %s' % (type(e).__name__, e))
                 q.put(('done', (False, 'Unexpected error: %s' % e)))
         threading.Thread(target=work, daemon=True).start()
+
+    # ======================================================= 0. One-click: everything in one place
+    p0 = section('One-click')
+    l0, r0c = two_up(p0, (3, 2))
+    c0 = card(l0, pady=(0, 10), padx=(22, 6))
+    kicker(c0, 'Everything in one place')
+    title(c0, 'One-click setup')
+    para(c0, 'Wired ENET cable, ignition on, battery charger on. 1) Identify the car. 2) Tick what to do. '
+             '3) Run all - it backs up the coding, roots the head unit, puts the coding back and installs the '
+             'App Store, in that order, and stops safely at the first problem telling you where.', wrap=470)
+    oc_steps = {
+        'flash': tk.BooleanVar(value=True),
+        'restore': tk.BooleanVar(value=True),
+        'store': tk.BooleanVar(value=True),
+    }
+    car_line = tk.StringVar(value='Car not identified yet.')
+    ttk.Label(c0, textvariable=car_line, style='Small.TLabel', justify='left',
+              wraplength=460).pack(anchor='w', padx=20, pady=(8, 0))
+
+    def on_identify():
+        def w():
+            v, fam, level, pick = identify_car(log)
+            if v:
+                ui_set(vin_var, v)
+            if pick:
+                ui_set(arch_var, pick)
+            if not (v or fam):
+                raise InstallerError('Could not read the car. Check the ENET cable, the ignition, and that the car '
+                                     'is awake, then try again.')
+            desc = ('iDrive 8' if fam == 'id8' else 'iDrive 7' if fam == 'id7' else 'unknown head unit')
+            ui_set(car_line, 'VIN %s  ·  %s (software %s)  ·  head unit set to %s'
+                   % (v or '?', desc, level or '?', pick or '- choose it above'))
+            log('Identified: VIN %s, %s, software %s -> head unit %s' % (v or '?', desc, level or '?', pick or '?'))
+            if fam == 'id8':
+                log('id8-bdc3 fits M2 / M3 / M4 / X3M / X4M (S58 cars). For an X7 LCI, XM or a U-chassis car '
+                    '(2-series / X1 / X2) change the Head unit box to id8-bcp before Run all.')
+        start(w, 'Car identified - check the VIN and Head unit boxes above.')
+
+    ib = row(c0, pady=(8, 2))
+    button(ib, 'Identify car (read-only)', on_identify, style='Accent.TButton')
+
+    ttk.Checkbutton(c0, text='Back up coding  (always first - a flash never runs without it)',
+                    state='disabled', variable=tk.BooleanVar(value=True)).pack(anchor='w', padx=20, pady=(10, 0))
+    ttk.Checkbutton(c0, text='Flash + enable SSH  (skip if this car is already rooted)',
+                    variable=oc_steps['flash']).pack(anchor='w', padx=20, pady=(4, 0))
+    ttk.Checkbutton(c0, text='Restore coding after the flash  (experimental; uses the backup just taken)',
+                    variable=oc_steps['restore']).pack(anchor='w', padx=20, pady=(4, 0))
+    ttk.Checkbutton(c0, text='Install the App Store  (restarts the head unit; the car needs internet)',
+                    variable=oc_steps['store']).pack(anchor='w', padx=20, pady=(4, 0))
+
+    def on_run_all():
+        vin, _, _, arch = conn_values()
+        steps = ['backup'] + [k for k in ('flash', 'restore', 'store') if oc_steps[k].get()]
+        if 'flash' in steps and not arch:
+            messagebox.showwarning('One-click', 'Identify the car first (or pick the Head unit above). There is '
+                                   'no default head unit - the wrong one can leave the unit on the blue screen.')
+            return
+        if not vin:
+            messagebox.showwarning('One-click', 'Identify the car first (or type the VIN above).')
+            return
+        lines = ['Car: %s   Head unit: %s' % (vin, arch or '-'), '']
+        lines += ['  %d. %s' % (i + 1, STEP_NAMES[k]) for i, k in enumerate(s for s in ONE_CLICK_STEPS if s in steps)]
+        lines.append('')
+        if 'flash' in steps:
+            lines.append('The flash wipes the coding and the BMW Digital Key pairings (re-pair keys after).')
+            if (arch or '').startswith('id8'):
+                lines.append('id8: bdc3 = M2/M3/M4/X3M/X4M, bcp = X7 LCI / XM / U-chassis. Is %s right?' % arch)
+        if 'restore' in steps:
+            lines.append('The coding restore is experimental; keep E-Sys / BimmerCode ready.')
+        lines.append('Wired ENET, ignition on, battery charger on. Run now?')
+        if not messagebox.askokcancel('Run all', '\n'.join(lines)):
+            return
+        want_store = 'store' in steps
+
+        def w():
+            r = do_full_setup(log, vin, arch, steps, node=need_node() if want_store else None,
+                              ssh=need_ssh() if want_store else None)
+            ui_set(backups_tick, backups_tick.get() + 1)
+            return r
+        start(w, 'One-click finished - see the activity log.')
+
+    rb = row(c0, pady=(12, 14))
+    button(rb, 'Run all', on_run_all, style='Accent.TButton')
+
+    # ---- right: every backup, every car, in one list ------------------------------------------------
+    b0 = card(r0c, pady=(0, 10), padx=(6, 22))
+    kicker(b0, 'Backups  ·  all cars')
+    title(b0, 'Backup & restore')
+    para(b0, 'Every coding backup this tool has taken, newest first. Pick one to verify it against the car, '
+             'dry-run it, or write it back. Data "full" = the coding itself was captured (restorable); '
+             '"info" = versions only (re-code by FA).', wrap=330)
+    bt = ttk.Treeview(b0, columns=('vin', 'taken', 'data'), show='headings', height=7, selectmode='browse')
+    for col, head, wd in (('vin', 'VIN', 166), ('taken', 'Taken (UTC)', 120), ('data', 'Data', 44)):
+        bt.heading(col, text=head, anchor='w')
+        bt.column(col, width=wd, minwidth=wd, stretch=False, anchor='w')
+    bt.pack(fill='x', padx=20, pady=(8, 4))
+    backups_tick = tk.IntVar(value=0)
+    bk_paths = {}
+
+    def refresh_backups(*_):
+        bt.delete(*bt.get_children())
+        bk_paths.clear()
+        for b in list_coding_backups():
+            iid = bt.insert('', 'end', values=(b['vin'], backup_when(b['taken']), 'full' if b['ncd'] else 'info'))
+            bk_paths[iid] = b
+    backups_tick.trace_add('write', refresh_backups)
+    refresh_backups()
+
+    def picked():
+        sel = bt.selection()
+        if not sel:
+            messagebox.showinfo('Backups', 'Pick a backup in the list first.')
+            return None
+        return bk_paths.get(sel[0])
+
+    def on_bk(mode):
+        b = picked()
+        if not b:
+            return
+        vin, _, _, arch = conn_values()
+        if mode == 'restore':
+            if vin and b['vin'] not in (vin, 'unknown'):
+                messagebox.showerror('Restore coding', 'That backup is from %s, but the car is %s. A restore only '
+                                     'ever goes back to the car it came from.' % (b['vin'], vin))
+                return
+            if not b['ncd']:
+                messagebox.showinfo('Restore coding', 'That backup holds the coding versions only (the unit did not '
+                                    'hand over its coding data), so it cannot be written back from here. Code '
+                                    'HU_MGU by FA in E-Sys / BimmerCode instead.')
+                return
+            if not messagebox.askyesno('Restore coding (experimental)',
+                                       'Write the coding from %s (taken %s) back to the car?\n\nEXPERIMENTAL: every '
+                                       'block is read back and checked, and it refuses unless the car\'s CAFD versions '
+                                       'and VIN match. Keep E-Sys / Autel ready. Continue?' % (b['vin'], b['taken'])):
+                return
+        path = b['path']
+
+        def w():
+            if mode == 'verify':
+                do_verify_coding(log, path, arch=arch or 'id7')
+            else:
+                do_restore_coding(log, path, arch=arch or 'id7', dry_run=(mode == 'dry'), confirm=(mode == 'restore'))
+        start(w, {'verify': 'Coding compared - see the activity log.',
+                  'dry': 'Dry run done - nothing was written. See the activity log.',
+                  'restore': 'Coding restore finished - see the activity log; power-cycle the car after.'}[mode])
+
+    bb1 = row(b0, pady=(6, 2))
+    button(bb1, 'Verify', lambda: on_bk('verify'))
+    button(bb1, 'Dry run', lambda: on_bk('dry'))
+    bb2 = row(b0, pady=(0, 2))
+    button(bb2, 'Refresh', refresh_backups)
+    button(bb2, 'Open folder', lambda: (os.makedirs(CODING_BACKUP_DIR, exist_ok=True), _open_path(CODING_BACKUP_DIR)))
+    bb3 = row(b0, pady=(0, 12))
+    button(bb3, 'Restore (experimental)', lambda: on_bk('restore'), style='Danger.TButton')
 
     # ======================================================= 1. Root access (+ coding backup / restore)
     p1 = section('Root access')
@@ -2159,9 +2505,9 @@ def _open_url(url):
 
 
 def _open_path(path):
-    """Open a local file with the OS default app (the app-making guide)."""
+    """Open a local file or folder with the OS default app (a missing path opens the app-making guide)."""
     try:
-        if not os.path.isfile(path):
+        if not os.path.exists(path):
             _open_url('https://github.com/' + BIMMHACKS_APPS_REPO + '/blob/main/docs/MAKE-YOUR-OWN-APP.md')
             return
         if IS_WIN:
@@ -2193,7 +2539,7 @@ def main(argv=None):
                              'bridge-probe', 'bridge-install', 'bridge-status', 'bridge-log', 'bridge-uninstall', 'bridge-car-probe',
                              'bridge-set-code',
                              'install-ridetube', 'install-idrive-apps', 'install-car-apps', 'install-our-apps',
-                             'usb-repo', 'pid-capture'])
+                             'usb-repo', 'pid-capture', 'full-setup', 'list-backups'])
     ap.add_argument('--key', help='root SSH private key (id_rsa from the root-access step)')
     ap.add_argument('--ip', help='head unit address (default: from connect.txt next to the key, else %s)' % DEFAULT_IP)
     ap.add_argument('--vin', help='17-char VIN (required for root-flash / root-fix-key)')
@@ -2220,6 +2566,11 @@ def main(argv=None):
     ap.add_argument('--restart', action='store_true',
                     help='store-install / install-*: restart the head unit when the Store needs it (and wait for it)')
     ap.add_argument('--no-wait', action='store_true', help='restart-head-unit: do not wait for the unit to come back')
+    ap.add_argument('--no-flash', action='store_true', help='full-setup: skip the flash (the car is already rooted)')
+    ap.add_argument('--no-restore', action='store_true', help='full-setup: do not write the coding back after the flash')
+    ap.add_argument('--no-store', action='store_true', help='full-setup: do not install the App Store')
+    ap.add_argument('--yes-flash', action='store_true',
+                    help='full-setup: I accept that the flash wipes the coding and the Digital Key pairings')
     ap.add_argument('--app-uid', help='bridge-install: the BeeM-Flash app uid (car SETUP > DIAG, P8; default 12261)')
     ap.add_argument('--open-iface', help='bridge-install: also open the bridge ports on these interfaces (e.g. wlan_bridge)')
     ap.add_argument('--channel', help='bridge-install: fix the Wi-Fi channel (default: follow the car\'s Wi-Fi)')
@@ -2242,6 +2593,33 @@ def main(argv=None):
         if a.action in ROOT_ACTIONS:
             do_root(ROOT_ACTIONS[a.action], log, vin=a.vin, ip=a.ip, gateway=a.gateway, arch=a.arch,
                     backup_confirmed=a.confirm_backup)
+            return
+        if a.action == 'list-backups':
+            rows = list_coding_backups()
+            if not rows:
+                log('No coding backups yet in %s.' % CODING_BACKUP_DIR)
+            for b in rows:
+                log('%-17s  %s  %-8s  %s' % (b['vin'], backup_when(b['taken']), 'full' if b['ncd'] else 'info', b['path']))
+            return
+        if a.action == 'full-setup':
+            steps = ['backup'] + [k for k, off in (('flash', a.no_flash), ('restore', a.no_restore),
+                                                   ('store', a.no_store)) if not off]
+            if 'flash' in steps and not a.yes_flash:
+                raise InstallerError('full-setup flashes the head unit, which WIPES its coding and the BMW Digital Key '
+                                     'pairings. Add --yes-flash to go ahead (the coding is backed up first), or '
+                                     '--no-flash if the car is already rooted.')
+            vin, arch = a.vin, a.arch
+            if not vin or (not arch and 'flash' in steps):
+                v, fam, level, pick = identify_car(log, gateway=a.gateway)
+                vin = vin or v
+                if not arch and 'flash' in steps:
+                    if fam == 'id8':
+                        raise InstallerError('This is an iDrive 8 unit (software %s). Pass --arch id8-bdc3 (M2/M3/M4/'
+                                             'X3M/X4M) or --arch id8-bcp (X7 LCI / XM / U-chassis) - the variant '
+                                             'cannot be read from the car.' % level)
+                    arch = pick
+            r = do_full_setup(log, vin, arch, steps, gateway=a.gateway)
+            log(str(r))
             return
         if a.action == 'detect-vin':
             vin = detect_vin(log, ip=a.ip, gateway=a.gateway, arch=a.arch)

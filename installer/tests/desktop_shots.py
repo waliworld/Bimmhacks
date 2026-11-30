@@ -42,6 +42,12 @@ open(key, 'w').write('-----BEGIN RSA PRIVATE KEY-----\nfake\n-----END RSA PRIVAT
 bi.CONFIG = os.path.join(demo, 'config.json')
 bi.CODING_BACKUP_DIR = os.path.join(demo, 'coding-backups')
 json.dump({'vin': VIN, 'key': key, 'ip': '169.254.36.47', 'arch': 'id7'}, open(bi.CONFIG, 'w'))
+# two demo backups so the One-click tab's Backups list shows what it looks like with real rows
+os.makedirs(bi.CODING_BACKUP_DIR)
+for taken, ncd in (('20261128T191502Z', True), ('20261102T101144Z', False)):
+    json.dump({'tool': 'bimmhacks coding backup', 'taken': taken, 'vin': VIN, 'arch': 'id7', 'ncd_captured': ncd,
+               'cafd': [{'version': '00003E52', 'trip': '008.040.031'}]},
+              open(os.path.join(bi.CODING_BACKUP_DIR, 'coding-backup-%s-%s.json' % (VIN, taken)), 'w'))
 
 # the window never talks to a car or shows a blocking dialog in this static tour
 messagebox.showinfo = messagebox.showerror = messagebox.showwarning = lambda *a, **k: None
@@ -87,12 +93,13 @@ def mainloop(root, *a):
         root.update(); root.update_idletasks()
 
     def run():
-        shot('01-root-access')              # root access + the experimental coding-restore card
-        go_tab(1); shot('02-idrive7-base')   # the early / base MGU identity + force-root tab
-        go_tab(2); shot('03-app-store')      # the on-car App Store installer
-        go_tab(3); shot('bridge-locked')     # the access gate testers see before unlocking
-        unlock_bridge(); shot('04-wireless-bridge')  # unlocked: the bridge + developer probes
-        go_tab(4); shot('05-credits')
+        shot('01-one-click')                # one-click setup + every backup in one list
+        go_tab(1); shot('02-root-access')    # root access + the experimental coding-restore card
+        go_tab(2); shot('03-idrive7-base')   # the early / base MGU identity + force-root tab
+        go_tab(3); shot('04-app-store')      # the on-car App Store installer
+        go_tab(4); shot('bridge-locked')     # the access gate testers see before unlocking
+        unlock_bridge(); shot('05-wireless-bridge')  # unlocked: the bridge + developer probes
+        go_tab(5); shot('06-credits')
         print('shots:', len(shots))
         root.destroy()
 
@@ -114,15 +121,16 @@ def finish():
             p = os.path.join(OUT, n)
             subprocess.run(['convert', p, '-colors', '256', '-define', 'png:compression-level=9', p], check=True)
     sheet = os.path.join(OUT, '00-overview.png')
-    tiles = ['01-root-access.png', '02-idrive7-base.png', '03-app-store.png', '04-wireless-bridge.png', '05-credits.png']
+    tiles = ['01-one-click.png', '02-root-access.png', '03-idrive7-base.png', '04-app-store.png',
+             '05-wireless-bridge.png', '06-credits.png']
     if shutil.which('montage') and all(t in names for t in tiles):
         subprocess.run(['montage'] + [os.path.join(OUT, t) for t in tiles] + ['-tile', '3x2', '-geometry',
                        '680x626+8+8', '-background', '#d9dde3', sheet], check=True)
         if shutil.which('convert'):
             subprocess.run(['convert', sheet, '-depth', '8', '-colors', '256', '-define',
                             'png:compression-level=9', 'PNG8:' + sheet], check=True)
-    if '01-root-access.png' in names:
-        shutil.copyfile(os.path.join(OUT, '01-root-access.png'), os.path.join(REPO, 'installer', 'screenshot.png'))
+    if '01-one-click.png' in names:
+        shutil.copyfile(os.path.join(OUT, '01-one-click.png'), os.path.join(REPO, 'installer', 'screenshot.png'))
     print('screenshots in', OUT, '-', len(names), 'steps')
 
 

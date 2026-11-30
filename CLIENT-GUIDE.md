@@ -8,7 +8,8 @@ Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
    car's own screen (RideTube, cluster/HUD maps, IterioDev's car-apps, and your own repo).
 
 Apps are **not** built on the PC any more: they come from the on-car Store. The installer window has
-tabs — **Root access → iDrive 7 Base → App Store → Wireless Bridge → Credits.** (iDrive 7 Base and
+tabs — **One-click → Root access → iDrive 7 Base → App Store → Wireless Bridge → Credits.** **One-click**
+does the whole job from one screen (see below); the other tabs are the same steps one button at a time. (iDrive 7 Base and
 Wireless Bridge are experimental; most cars only need Root access and App Store.) The **Car** panel at the
 top (VIN, head unit, root SSH key, IP address) is shared, and the **Activity** log at the bottom shows
 what every button did.
@@ -34,6 +35,37 @@ what every button did.
    - If Python or Node.js is missing, it offers to install them. Press **Y** and accept.
    - It offers to relaunch as Administrator — say **Y** for the root-access step.
    - If Windows SmartScreen warns, click *More info* → *Run anyway*.
+
+## One-click (everything in one place)
+
+The first tab does the whole job and keeps every backup in one list.
+
+1. **Wired ENET cable, ignition on, battery charger on.**
+2. **Identify car (read-only).** One read fills the **VIN** and the **Head unit** box. iDrive 8 is set to
+   **id8-bdc3** (M2 / M3 / M4 / X3M / X4M); for an **X7 LCI, XM or a U-chassis** car change it to **id8-bcp**
+   — the variant can't be read from the car.
+3. Tick the steps (all on by default): **Back up coding** (always, first) · **Flash + enable SSH** (untick if
+   the car is already rooted) · **Restore coding after the flash** (experimental) · **Install the App Store**.
+4. **Run all**, read the summary dialog, confirm. It runs in order and **stops at the first problem**, then
+   shows a summary like:
+   ```
+   DONE    Back up coding - full coding data captured
+   DONE    Flash + enable SSH - root SSH on at 169.254.26.51
+   FAILED  Restore coding - ...
+     -     Install App Store
+   ```
+   Nothing after a failed step runs. Fix that step on its own tab, then re-run with the done steps unticked.
+5. If the backup only captured coding **versions** (Data = `info`), the restore step becomes a **TO DO**:
+   code **HU_MGU by FA** in E-Sys / BimmerCode, **fully power-cycle** the car, then run **Install App Store**.
+
+**Backups (right-hand card).** Every coding backup this tool has taken, for every car, newest first.
+**Data** `full` = the coding itself was captured (restorable here); `info` = versions only (re-code by FA).
+Pick one → **Verify** (compare with the car, read-only) · **Dry run** (writes nothing) · **Restore
+(experimental)** — it refuses a backup from a different VIN, and refuses unless the car's CAFD versions
+match. **Open folder** shows the files (`coding-backups/`), including the E-Sys-ready `.ncd` files.
+
+Command line: `python installer/bimmhacks_installer.py full-setup --yes-flash --arch id8-bdc3` (add
+`--no-flash` / `--no-restore` / `--no-store` to skip steps) and `… list-backups`.
 
 ## Root access (once per car)
 
