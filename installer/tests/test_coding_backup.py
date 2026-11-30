@@ -85,8 +85,10 @@ class CodingSnapshot(unittest.TestCase):
         self.assertEqual(snap['mgu_ip'][0], '169.254.36.47')
         self.assertIn('480A01', snap['dtcs'])
         self.assertIn('B7F8E5', snap['dtcs'])
-        # the fake car hands over NCD, so the backup captured real coding and wrote .ncd files
+        # the fake car answers the NCD reads, but without a confirmed coding-protocol.json the bytes are
+        # labelled UNVERIFIED (not treated as restorable coding)
         self.assertTrue(snap['ncd_captured'])
+        self.assertEqual(snap['ncd_protocol'], 'unverified')
         self.assertEqual([b['cafd'] for b in snap['ncd_blocks']], ['000000AB', '000000AC'])
         self.assertTrue(all(b['ncd_len'] > 0 for b in snap['ncd_blocks']))
         # both files exist, the JSON round-trips, the text names every CAFD, and the .ncd folder has them
@@ -100,7 +102,7 @@ class CodingSnapshot(unittest.TestCase):
             text = f.read()
         self.assertIn('CAFD_000000AB', text)
         self.assertIn('CAFD_000000AC', text)
-        self.assertIn('DID capture the coding data', text)
+        self.assertIn('UNVERIFIED protocol', text)       # honest: not claimed as restorable coding
 
     def test_preflight_read_only_coding_backup_is_taken(self):
         # the read-only preflight backup is a SEPARATE, independent operation from the NCD backup: the

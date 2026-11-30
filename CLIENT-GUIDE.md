@@ -59,7 +59,9 @@ The first tab does the whole job and keeps every backup in one list.
    code **HU_MGU by FA** in E-Sys / BimmerCode, **fully power-cycle** the car, then run **Install App Store**.
 
 **Backups (right-hand card).** Every coding backup this tool has taken, for every car, newest first.
-**Data** `full` = the coding itself was captured (restorable here); `info` = versions only (re-code by FA).
+**Data** `full` = coding captured over a **confirmed** protocol (restorable here); `unver` = bytes read over
+the unverified protocol (not trusted — re-code by FA); `info` = versions only (re-code by FA). Until the
+coding protocol is confirmed, every backup is `unver`/`info`, so restore is code-by-FA in E-Sys / BimmerCode.
 Pick one → **Verify** (compare with the car, read-only) · **Dry run** (writes nothing) · **Restore
 (experimental)** — it refuses a backup from a different VIN, and refuses unless the car's CAFD versions
 match. **Open folder** shows the files (`coding-backups/`), including the E-Sys-ready `.ncd` files.
@@ -111,22 +113,24 @@ Then:
    - **Check state**: read-only; changes nothing.
    - **Disable**: closes root SSH again.
 
-### Coding restore (experimental) — the right-hand card
+### Coding restore — the right-hand card
 
-A flash wipes the head unit's coding. If you took a backup above that captured the NCD, this card can
-write it back:
+A flash wipes the head unit's coding. **The reliable way to put it back today is to code HU_MGU by FA
+(vehicle order) in E-Sys / BimmerCode** — the backup's saved **CAFD versions + VIN** tell you exactly
+which unit and software level it is. The card's write-back is held until the coding protocol is proven:
 
-- **Verify coding** — read-only. Reads the car and tells you whether each coding block still matches the
-  backup. Writes nothing.
-- **Dry run** — shows exactly what a restore *would* write, block by block. Writes nothing.
-- **Restore coding (experimental)** — writes the captured coding back and reads every block back to
-  verify. It is safe-by-construction: it only writes the exact coding it read, only to the identifiers
-  it read, refuses unless the car's CAFD versions and VIN match the backup, and asks for a typed
-  confirmation.
+- **Verify coding** — read-only. Reads the car and compares each coding block to the backup. Writes nothing.
+- **Dry run** — shows what a restore *would* write, block by block. Writes nothing.
+- **Restore coding** — writes the captured coding back, with a read-back check on every block. It is
+  safe-by-construction (only the exact bytes it read, only to the identifiers it read, only to a car whose
+  CAFD versions and VIN match, with a typed confirmation) — **and it is currently blocked** for backups
+  taken over the *unverified* protocol, which is all of them until the protocol is confirmed.
 
-> **Experimental.** A wrong coding write can leave the HMI partly-coded. Keep **BimmerCode / E-Sys /
-> Autel** ready — the saved `.ncd` files load straight into E-Sys — and prefer them if you are unsure.
-> Pick the backup with **Browse** (the latest is filled in for you).
+> **Why blocked?** The over-the-wire coding read/write (NCD) has **not been confirmed against a real
+> HU_MGU**, so the tool will not pretend a guessed backup is restorable. To turn write-back on, capture one
+> real coding session (BimmerCode / E-Sys) and confirm the identifiers — `installer/coding-protocol.sample.json`
+> documents the format and `pid_capture.py` reads the capture. Until then, **restore by code-by-FA in E-Sys /
+> BimmerCode**; a backup marked `info`/`unver` is a versions list, not a restorable coding file.
 
 ## App Store
 

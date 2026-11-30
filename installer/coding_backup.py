@@ -49,30 +49,53 @@ SCHEMA = 2
 MAX_NCD_BYTES = 64 * 1024          # a sane cap per block; a real NCD is a few hundred bytes to a few KB
 
 
-# ============================================================ the UDS coding mechanism (experimental)
-# This is the ONE place the NCD read/write wire format lives. It is a documented best-effort for
-# HU_MGU; if a real unit uses different identifiers it will simply refuse (and the backup falls back
-# to the proven snapshot, losing nothing), never write to the wrong place. Capture your Autel / E-Sys
-# coding session with pid_capture.py to read off the real sequence, then set it here.
+# ============================================================ the UDS coding mechanism (UNVERIFIED)
+# This is the ONE place the NCD read/write wire format lives. The default below (read 22 F5A0+i, write
+# 2E F5A0+i) is an UNVERIFIED best-effort: it has NOT been confirmed against a real HU_MGU, and there is
+# no capture backing it. So a backup taken with it is NOT treated as a restorable coding backup - it is
+# labelled "unverified" and the reliable backup stays the SVK snapshot (which CAFD versions + VIN; you
+# restore it by coding HU_MGU by FA). To make the NCD path REAL: capture one coding read/write with
+# BimmerCode / E-Sys / Autel using pid_capture.py, which writes a coding-protocol.json; drop that next
+# to this file (or point BIMMHACKS_CODING_PROTOCOL at it) and the protocol below is replaced and marked
+# verified, so backups become genuinely restorable. The restore is safe either way: it re-reads every
+# block and only reports success on an exact match, so a wrong identifier fails, it never mis-writes.
+
+CODING_PROTOCOL_PATH = os.environ.get('BIMMHACKS_CODING_PROTOCOL') or os.path.join(HERE, 'coding-protocol.json')
+
+
+def load_coding_protocol(log=None):
+    """-> (block_did_base:int, security_access:bool, verified:bool). A coding-protocol.json produced by a
+    confirmed capture (pid_capture.py) replaces the UNVERIFIED default and marks the protocol verified."""
+    did_base, security, verified = 0xF5A0, False, False
+    try:
+        with open(CODING_PROTOCOL_PATH, encoding='utf-8') as f:
+            p = json.load(f)
+        b = p.get('block_did_base')
+        did_base = int(b, 16) if isinstance(b, str) else (b or did_base)
+        security = bool(p.get('security_access', security))
+        verified = bool(p.get('verified'))
+        if log:
+            log('Loaded coding protocol from %s (verified=%s).' % (CODING_PROTOCOL_PATH, verified))
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return did_base, security, verified
+
+
 class CodingProtocol(object):
     """Read and write a CAFD's NCD over UDS. Symmetric ReadDataByIdentifier / WriteDataByIdentifier on
     a per-coding-block identifier, so a restore writes back exactly what the backup read, to the same
-    place, and can verify it by re-reading."""
+    place, and can verify it by re-reading. The identifier base and security come from
+    load_coding_protocol(): a confirmed capture marks it verified, otherwise it is the unverified guess."""
 
-    # the coding-block identifier base: block i (the i-th CAFD in the SVK, in order) is read with
-    #   22 <BASE+i>  and written with  2E <BASE+i>. Replace BASE if your car differs (pid_capture).
-    BLOCK_DID_BASE = 0xF5A0
     EXTENDED_SESSION = bytes.fromhex('10 03')
-    # security access for writing coding: off by default. A real unit may demand it (it then refuses
-    # the write with NRC 0x33/0x35, harmlessly); capture the Autel's 27 exchange to enable it.
-    SECURITY_ACCESS = False
 
-    def __init__(self, client, diag, hsfz):
+    def __init__(self, client, diag, hsfz, log=None):
         self.client = client
         self.diag = diag
         self.hsfz = hsfz
         self.dst = hsfz.MGU
         self._session = False
+        self.block_did_base, self.security_access, self.verified = load_coding_protocol(log)
 
     def _uds(self, req, profile=None):
         profile = profile or self.hsfz.P_MAIN
@@ -80,7 +103,7 @@ class CodingProtocol(object):
         return self.hsfz.match_response(frames, self.dst)
 
     def _did(self, index):
-        did = self.BLOCK_DID_BASE + index
+        did = self.block_did_base + index
         return bytes((did >> 8 & 0xFF, did & 0xFF))
 
     def enter_session(self):
@@ -229,7 +252,8 @@ def collect(gateway='auto', mgu_ip=None, arch='id7', vin=None, log=print, read_n
     from mgu7 import diag, hsfz
     client, gw, found_vin = _open_client(gateway, mgu_ip, vin, log)
     snap = {'tool': 'bimmhacks coding backup', 'schema': SCHEMA, 'taken': _now(),
-            'gateway': gw, 'arch': arch, 'vin': found_vin, 'ncd_blocks': [], 'ncd_captured': False}
+            'gateway': gw, 'arch': arch, 'vin': found_vin, 'ncd_blocks': [], 'ncd_captured': False,
+            'ncd_protocol': None}      # None | 'unverified' | 'confirmed'; only 'confirmed' is restorable
     try:
         log('Reading software versions (SVK) ...')
         svk = diag.read_svk(client)
@@ -253,8 +277,10 @@ def collect(gateway='auto', mgu_ip=None, arch='id7', vin=None, log=print, read_n
             log('  (DTC read skipped: %s)' % e)
 
         if read_ncd and snap['cafd']:
-            log('Reading the coding data (NCD) the unit hands over - experimental ...')
-            proto = CodingProtocol(client, diag, hsfz)
+            proto = CodingProtocol(client, diag, hsfz, log=log)
+            snap['ncd_protocol'] = 'confirmed' if proto.verified else 'unverified'
+            log('Reading the coding data (NCD) over the %s protocol ...'
+                % ('CONFIRMED' if proto.verified else 'UNVERIFIED best-effort'))
             got = 0
             for i, c in enumerate(snap['cafd']):
                 try:
@@ -270,12 +296,16 @@ def collect(gateway='auto', mgu_ip=None, arch='id7', vin=None, log=print, read_n
                     got += 1
                     log('  CAFD_%s: %d bytes of coding captured.' % (c['version'], len(data)))
             snap['ncd_captured'] = got > 0
-            if got:
-                log('  Captured real coding for %d of %d CAFD(s).' % (got, len(snap['cafd'])))
+            if got and proto.verified:
+                log('  Captured coding for %d of %d CAFD(s) over the CONFIRMED protocol - restorable.' % (got, len(snap['cafd'])))
+            elif got:
+                log('  Read %d of %d CAFD(s), but over the UNVERIFIED protocol - these bytes are NOT confirmed')
+                log('  to be the real coding, so this is NOT a restorable backup. The reliable backup is the')
+                log('  SVK snapshot above (restore by coding HU_MGU by FA). To make the NCD path real, capture')
+                log('  one coding session with BimmerCode / E-Sys using pid_capture.py (writes coding-protocol.json).')
             else:
-                log('  This unit did not hand coding data over the default way - the snapshot is complete,')
-                log('  but there is no restorable NCD. Keep using E-Sys / Autel for the restore, or capture')
-                log('  your tool\'s coding session with pid_capture.py so we can set the protocol.')
+                log('  The unit did not hand coding data over - the snapshot is complete, but there is no NCD.')
+                log('  Restore by coding HU_MGU by FA in E-Sys / BimmerCode (the saved CAFD versions tell you which).')
     finally:
         try:
             client.close()
@@ -303,18 +333,24 @@ def write(snap, out_dir, log=print):
     with open(base + '.json', 'w', encoding='utf-8') as f:
         json.dump(snap, f, indent=2)
 
-    cap = snap.get('ncd_captured')
+    confirmed = snap.get('ncd_protocol') == 'confirmed' and snap.get('ncd_captured')
+    unverified = snap.get('ncd_protocol') == 'unverified' and snap.get('ncd_captured')
+    if confirmed:
+        headline = 'This backup captured the coding data (NCD) over a CONFIRMED protocol - it is restorable (see the .ncd folder).'
+    elif unverified:
+        headline = ('This records WHICH coding versions were on the car (restore by coding HU_MGU by FA). It also '
+                    'read bytes over an UNVERIFIED protocol (the .ncd folder) - those are NOT confirmed to be the '
+                    'real coding, so do NOT rely on them; use E-Sys / BimmerCode (code by FA) to restore.')
+    else:
+        headline = ('This records WHICH coding versions were on the car (so you know exactly what to put back), but '
+                    'the coding DATA was not captured: restore by coding HU_MGU by FA in E-Sys / BimmerCode / Autel.')
     lines = ['BMW MGU coding backup (diagnostic link)',
              '=======================================',
              'Taken:   %s' % snap['taken'],
              'VIN:     %s' % (snap.get('vin') or 'unknown'),
              'Gateway: %s' % snap.get('gateway', ''),
              '',
-             ('This backup DID capture the coding data (NCD) itself - see the .ncd folder beside this file.'
-              if cap else
-              'This records WHICH coding versions were on the car (so you know exactly what to restore), '
-              'but the unit did not hand the coding DATA over: it is NOT a restorable backup by itself - '
-              'also save the coding with E-Sys / BimmerCode / Autel.'),
+             headline,
              '',
              'CAFD coding identifiers:']
     for c in snap.get('cafd', []):
@@ -322,7 +358,8 @@ def write(snap, out_dir, log=print):
     if not snap.get('cafd'):
         lines.append('  (none read)')
     if written:
-        lines += ['', 'Coding data captured (restore these NCD blocks):']
+        lines += ['', ('Coding data captured over a CONFIRMED protocol (restorable NCD blocks):' if confirmed
+                       else 'Bytes read over the UNVERIFIED protocol (NOT confirmed coding - do not load blindly):')]
         for n in written:
             lines.append('  ' + n)
     lines += ['', 'All software (SVK):']
@@ -421,17 +458,27 @@ def restore(backup, gateway='auto', mgu_ip=None, log=print, dry_run=False, confi
     blocks = [b for b in backup.get('ncd_blocks', []) if b.get('ncd_hex')]
     if not blocks:
         raise CodingError('This backup captured no coding data (NCD), so there is nothing to restore. '
-                          'Use E-Sys / Autel with your own coding backup.')
+                          'Code HU_MGU by FA in E-Sys / BimmerCode (the saved CAFD versions tell you which).')
+    if backup.get('ncd_protocol') != 'confirmed':
+        raise CodingError('This backup\'s coding data was read over the UNVERIFIED protocol - it is NOT '
+                          'confirmed to be the real coding, so this tool will not write it back (it could do '
+                          'nothing useful, and you would think the car was coded when it was not). Restore by '
+                          'coding HU_MGU by FA in E-Sys / BimmerCode. To make this path real, confirm the '
+                          'protocol with pid_capture.py (coding-protocol.json), then re-take the backup.')
     if not dry_run and not confirm:
-        raise CodingError('Refusing to write coding without confirmation. This is experimental; a wrong '
-                          'coding write can leave the HMI partly-coded. Re-run with the confirmation (or '
-                          'restore with E-Sys / Autel). A dry run (--dry-run) writes nothing.')
+        raise CodingError('Refusing to write coding without confirmation. A wrong coding write can leave the '
+                          'HMI partly-coded. Re-run with the confirmation (or restore with E-Sys / Autel). A '
+                          'dry run (--dry-run) writes nothing.')
     client, gw, _car_vin = _open_client(gateway, mgu_ip, backup.get('vin'), log)
     report = {'written': [], 'verified': [], 'failed': [], 'dry_run': dry_run}
     try:
         _match_gate(backup, client, log)
         log('CAFD versions and VIN match the backup.')
-        proto = CodingProtocol(client, diag, hsfz)
+        proto = CodingProtocol(client, diag, hsfz, log=log)
+        if not proto.verified:
+            raise CodingError('No confirmed coding protocol is configured on this PC (coding-protocol.json), '
+                              'so the write would use the unverified guess - refusing. Confirm the protocol '
+                              'with pid_capture.py first.')
         for b in blocks:
             data = binascii.unhexlify(b['ncd_hex'])
             tag = 'CAFD_%s (%d bytes)' % (b['cafd'], len(data))

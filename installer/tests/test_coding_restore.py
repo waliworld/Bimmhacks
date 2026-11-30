@@ -13,6 +13,8 @@ What it proves (no car, no network):
     identifiers it read, and a no-NCD backup writes nothing at all
   - the gates hold: a car whose CAFD versions or VIN differ is refused; a unit that refuses the write
     (securityAccessDenied) is reported as FAILED, never as a silent success
+  - WITHOUT a confirmed coding-protocol.json the NCD read is labelled "unverified" and restore REFUSES
+    (so a guessed protocol can never be mistaken for a real, restorable backup); WITH one it round-trips
 Needs the `cryptography` package (the root tool imports it).
 """
 import os
@@ -56,6 +58,24 @@ class CodingEngine(unittest.TestCase):
         from mgu7 import discovery
         self._real_discover = discovery.discover
         self.addCleanup(setattr, discovery, 'discover', self._real_discover)
+        # point the protocol loader at a temp file; by default write a CONFIRMED protocol matching the
+        # FakeCar (0xF5A0), so the restore engine's round-trip can be exercised. A test clears it to
+        # prove the unverified default refuses.
+        self.proto_path = os.path.join(self.out, 'coding-protocol.json')
+        self._real_proto = cb.CODING_PROTOCOL_PATH
+        self.addCleanup(setattr, cb, 'CODING_PROTOCOL_PATH', self._real_proto)
+        cb.CODING_PROTOCOL_PATH = self.proto_path
+        self.confirm_protocol()
+
+    def confirm_protocol(self):
+        import json
+        with open(self.proto_path, 'w') as f:
+            json.dump({'block_did_base': '0xF5A0', 'security_access': False, 'verified': True,
+                       'confirmed_on': 'fake_enet test car'}, f)
+
+    def unverified_protocol(self):
+        if os.path.exists(self.proto_path):
+            os.remove(self.proto_path)
 
     def backup(self, car):
         loopback_discovery()
@@ -67,11 +87,34 @@ class CodingEngine(unittest.TestCase):
         with FakeCar(vin=VIN):
             bk = self.backup(None)
         self.assertTrue(bk['ncd_captured'])
+        self.assertEqual(bk['ncd_protocol'], 'confirmed')
         self.assertEqual([b['cafd'] for b in bk['ncd_blocks']], ['000000AB', '000000AC'])
         folder = [n for n in os.listdir(self.out) if n.endswith('.ncd')][0]
         files = os.listdir(os.path.join(self.out, folder))
         self.assertEqual(len(files), 2)
         self.assertTrue(all(f.startswith('CAFD_') and f.endswith('.ncd') for f in files))
+
+    def test_unverified_protocol_backup_is_not_restorable(self):
+        self.unverified_protocol()                     # no confirmed protocol on this PC
+        with FakeCar(vin=VIN) as car:
+            bk = self.backup(None)
+            self.assertEqual(bk['ncd_protocol'], 'unverified')
+            self.assertTrue(bk['ncd_captured'])        # bytes came back, but they are not trusted
+            n = len(car.requests)
+            with self.assertRaises(cb.CodingError) as e:
+                cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True)
+            self.assertIn('UNVERIFIED', str(e.exception).upper())
+            self.assertNotIn(0x2E, {p[0] for _, p in car.requests[n:]}, 'an unverified backup writes nothing')
+
+    def test_confirmed_backup_whose_protocol_is_now_gone_still_refuses(self):
+        with FakeCar(vin=VIN):
+            bk = self.backup(None)                      # confirmed at backup time
+        self.unverified_protocol()                      # protocol file removed since
+        with FakeCar(vin=VIN) as car:
+            n = len(car.requests)
+            with self.assertRaises(cb.CodingError):
+                cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True)
+            self.assertNotIn(0x2E, {p[0] for _, p in car.requests[n:]})
 
     def test_verify_spots_match_difference_and_unreadable(self):
         with FakeCar(vin=VIN) as car:
@@ -197,27 +240,46 @@ class CodingCli(unittest.TestCase):
         self.out = tempfile.mkdtemp(prefix='coding-cli-')
         self.addCleanup(shutil.rmtree, self.out, True)
 
-    def run_cli(self, *args, **kw):
+    def run_cli(self, *args, confirmed=False, **kw):
         env = dict(os.environ, PYTHONPATH=SSHROOT)
+        if confirmed:
+            proto = os.path.join(self.out, 'coding-protocol.json')
+            if not os.path.exists(proto):
+                import json
+                with open(proto, 'w') as f:
+                    json.dump({'block_did_base': '0xF5A0', 'verified': True}, f)
+            env['BIMMHACKS_CODING_PROTOCOL'] = proto
         return subprocess.run([sys.executable, os.path.join(REPO, 'installer', 'coding_backup.py')] + list(args),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
                               timeout=90, env=env, **kw)
 
-    def test_backup_then_restore_refused_without_confirm(self):
+    def test_unverified_restore_is_refused(self):
+        # no confirmed protocol on this PC: the restore refuses, exit 2, nothing written
         from mgu7 import discovery
         real = discovery.discover
         self.addCleanup(setattr, discovery, 'discover', real)
         with FakeCar(vin=VIN):
             r = self.run_cli('backup', '--out', self.out, '--gateway', '127.0.0.1', '--vin', VIN)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            bk = [n for n in os.listdir(self.out) if n.endswith('.json')][0]
-            path = os.path.join(self.out, bk)
-            # restore without the confirmation: exit 2 (guarded), nothing written
-            r = self.run_cli('restore', '--backup', path, '--gateway', '127.0.0.1')
+            path = os.path.join(self.out, [n for n in os.listdir(self.out) if n.startswith('coding-backup-') and n.endswith('.json')][0])
+            r = self.run_cli('restore', '--backup', path, '--gateway', '127.0.0.1', '--confirm-restore')
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            self.assertIn('UNVERIFIED', (r.stdout + r.stderr).upper())
+
+    def test_confirmed_restore_still_needs_confirm_and_dry_run_writes_nothing(self):
+        from mgu7 import discovery
+        real = discovery.discover
+        self.addCleanup(setattr, discovery, 'discover', real)
+        with FakeCar(vin=VIN):
+            r = self.run_cli('backup', '--out', self.out, '--gateway', '127.0.0.1', '--vin', VIN, confirmed=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            path = os.path.join(self.out, [n for n in os.listdir(self.out) if n.startswith('coding-backup-') and n.endswith('.json')][0])
+            # confirmed protocol, but no --confirm-restore: exit 2, 'without confirmation'
+            r = self.run_cli('restore', '--backup', path, '--gateway', '127.0.0.1', confirmed=True)
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
             self.assertIn('without confirmation', (r.stdout + r.stderr))
             # dry run: exit 0, writes nothing
-            r = self.run_cli('restore', '--backup', path, '--gateway', '127.0.0.1', '--dry-run')
+            r = self.run_cli('restore', '--backup', path, '--gateway', '127.0.0.1', '--dry-run', confirmed=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('nothing was written', r.stdout)
 

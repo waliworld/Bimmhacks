@@ -70,7 +70,8 @@ class Harness(unittest.TestCase):
 
         def backup(log, vin=None, **k):
             base = os.path.join(self.dir, 'coding-backup-%s-20261130T120000Z' % vin)
-            write_json(base + '.json', {'vin': vin, 'taken': '20261130T120000Z', 'ncd_captured': self.ncd, 'cafd': []})
+            write_json(base + '.json', {'vin': vin, 'taken': '20261130T120000Z', 'ncd_captured': self.ncd,
+                                        'ncd_protocol': 'confirmed' if self.ncd else None, 'cafd': []})
             write(base + '.txt', 'x')
             return base + '.txt'
         bi.do_backup_coding = step('backup', backup)
@@ -157,7 +158,8 @@ class BackupList(unittest.TestCase):
         for vin, taken, ncd in (('WBA00000000000001', '20261101T000000Z', False),
                                 ('WBS43AY0XRFR92816', '20261126T200000Z', True)):
             write_json(os.path.join(d, 'coding-backup-%s-%s.json' % (vin, taken)),
-                       {'vin': vin, 'taken': taken, 'ncd_captured': ncd, 'cafd': [{}, {}]})
+                       {'vin': vin, 'taken': taken, 'ncd_captured': ncd,
+                        'ncd_protocol': 'confirmed' if ncd else None, 'cafd': [{}, {}]})
         write(os.path.join(d, 'coding-backup-broken.json'), '{not json')
         write(os.path.join(d, 'notes.json'), '{}')
         rows = bi.list_coding_backups(d)

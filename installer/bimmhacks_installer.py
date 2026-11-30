@@ -34,7 +34,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.24.0'
+VERSION = '1.25.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -1365,8 +1365,11 @@ def list_coding_backups(out_dir=None):
                 b = json.load(f)
         except (OSError, ValueError):
             continue
+        captured = bool(b.get('ncd_captured'))
+        confirmed = captured and b.get('ncd_protocol') == 'confirmed'   # the only restorable-here state
         rows.append({'path': path, 'vin': b.get('vin') or 'unknown', 'taken': b.get('taken') or '',
-                     'cafds': len(b.get('cafd') or []), 'ncd': bool(b.get('ncd_captured')),
+                     'cafds': len(b.get('cafd') or []), 'ncd': confirmed,
+                     'data': 'full' if confirmed else 'unver' if captured else 'info',
                      'arch': b.get('arch') or ''})
     rows.sort(key=lambda r: (r['taken'], r['path']), reverse=True)
     return rows
@@ -1457,7 +1460,8 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
         if state['backup_json']:
             try:
                 with open(state['backup_json'], encoding='utf-8') as f:
-                    state['ncd'] = bool(json.load(f).get('ncd_captured'))
+                    bj_obj = json.load(f)
+                    state['ncd'] = bool(bj_obj.get('ncd_captured')) and bj_obj.get('ncd_protocol') == 'confirmed'
             except (OSError, ValueError):
                 state['ncd'] = False
         mark('backup', 'done', ('coding data captured' if state['ncd'] else 'versions only - no coding data')
@@ -1481,7 +1485,8 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
         if bj and not state['backup_json']:
             try:
                 with open(bj, encoding='utf-8') as f:
-                    ncd = bool(json.load(f).get('ncd_captured'))
+                    bj2 = json.load(f)
+                    ncd = bool(bj2.get('ncd_captured')) and bj2.get('ncd_protocol') == 'confirmed'
             except (OSError, ValueError):
                 ncd = False
         if not bj or not ncd:
@@ -1861,10 +1866,12 @@ def run_gui():
     kicker(b0, 'Backups  ·  all cars')
     title(b0, 'Backup & restore')
     para(b0, 'Every coding backup this tool has taken, newest first. Pick one to verify it against the car, '
-             'dry-run it, or write it back. Data "full" = the coding itself was captured (restorable); '
-             '"info" = versions only (re-code by FA).', wrap=330)
+             'dry-run it, or write it back. Data: "full" = coding captured over a confirmed protocol '
+             '(restorable here); "unver" = bytes read over the unverified protocol (NOT trusted - re-code '
+             'by FA); "info" = versions only (re-code by FA). Today everything reads "unver" or "info" until '
+             'the protocol is confirmed with a real coding capture.', wrap=330)
     bt = ttk.Treeview(b0, columns=('vin', 'taken', 'data'), show='headings', height=7, selectmode='browse')
-    for col, head, wd in (('vin', 'VIN', 166), ('taken', 'Taken (UTC)', 120), ('data', 'Data', 44)):
+    for col, head, wd in (('vin', 'VIN', 150), ('taken', 'Taken (UTC)', 116), ('data', 'Data', 52)):
         bt.heading(col, text=head, anchor='w')
         bt.column(col, width=wd, minwidth=wd, stretch=False, anchor='w')
     bt.pack(fill='x', padx=20, pady=(8, 4))
@@ -1875,7 +1882,7 @@ def run_gui():
         bt.delete(*bt.get_children())
         bk_paths.clear()
         for b in list_coding_backups():
-            iid = bt.insert('', 'end', values=(b['vin'], backup_when(b['taken']), 'full' if b['ncd'] else 'info'))
+            iid = bt.insert('', 'end', values=(b['vin'], backup_when(b['taken']), b['data']))
             bk_paths[iid] = b
     backups_tick.trace_add('write', refresh_backups)
     refresh_backups()
@@ -1898,9 +1905,12 @@ def run_gui():
                                      'ever goes back to the car it came from.' % (b['vin'], vin))
                 return
             if not b['ncd']:
-                messagebox.showinfo('Restore coding', 'That backup holds the coding versions only (the unit did not '
-                                    'hand over its coding data), so it cannot be written back from here. Code '
-                                    'HU_MGU by FA in E-Sys / BimmerCode instead.')
+                why = ('read coding bytes over the UNVERIFIED protocol, which are not confirmed to be the real '
+                       'coding' if b['data'] == 'unver' else 'holds the coding versions only (no coding data)')
+                messagebox.showinfo('Restore coding', 'That backup %s, so it cannot be written back from here. '
+                                    'Code HU_MGU by FA in E-Sys / BimmerCode instead (the saved CAFD versions tell '
+                                    'you which). To make the coding-data path real, confirm the protocol with '
+                                    'pid_capture.py.' % why)
                 return
             if not messagebox.askyesno('Restore coding (experimental)',
                                        'Write the coding from %s (taken %s) back to the car?\n\nEXPERIMENTAL: every '
@@ -2065,11 +2075,13 @@ def run_gui():
     c1b = card(r1c, pady=(0, 10), padx=(6, 22))
     kicker(c1b, 'Coding  ·  experimental')
     title(c1b, 'Restore the coding after a flash')
-    para(c1b, 'A flash wipes the head unit\'s coding. "Back up coding" saves the CAFD versions and, where the '
-              'unit hands it over, the coding data (NCD) itself. This can write that NCD back and read it back '
-              'to verify it.', wrap=320)
-    notice(c1b, 'Experimental: a wrong coding write can leave the HMI partly-coded. Keep E-Sys / Autel ready and '
-                'try it on a car you can recover. "Verify" and "Dry run" never write to the car.', wrap=300)
+    para(c1b, 'A flash wipes the head unit\'s coding. "Back up coding" always saves the reliable part - the CAFD '
+              'versions + VIN - which you restore by coding HU_MGU by FA in E-Sys / BimmerCode. It also reads the '
+              'coding data (NCD) over an UNVERIFIED protocol; those bytes are NOT trusted and writing them back is '
+              'blocked until the protocol is confirmed (installer/coding-protocol.sample.json).', wrap=320)
+    notice(c1b, 'Today "Restore" is blocked for unverified backups - use E-Sys / BimmerCode (code by FA). To make '
+                'write-back real, confirm the coding protocol from one captured session (pid_capture.py). "Verify" '
+                'and "Dry run" never write to the car.', wrap=300)
     bf = row(c1b, pady=(6, 2))
     ttk.Label(bf, text='Backup', style='Muted.TLabel').pack(side='left', padx=(4, 8))
     button(bf, 'Browse', lambda: _pick_backup(), side='right')
@@ -2529,7 +2541,7 @@ def main(argv=None):
             if not rows:
                 log('No coding backups yet in %s.' % CODING_BACKUP_DIR)
             for b in rows:
-                log('%-17s  %s  %-8s  %s' % (b['vin'], backup_when(b['taken']), 'full' if b['ncd'] else 'info', b['path']))
+                log('%-17s  %s  %-8s  %s' % (b['vin'], backup_when(b['taken']), b['data'], b['path']))
             return
         if a.action == 'full-setup':
             steps = ['backup'] + [k for k, off in (('flash', a.no_flash), ('restore', a.no_restore),

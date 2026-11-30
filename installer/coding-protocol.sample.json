@@ -1,0 +1,12 @@
+{
+  "_README": "Copy this file to 'coding-protocol.json' (same folder) ONLY once the values below are confirmed from a REAL coding capture. While coding-protocol.json is absent, the tool reads/writes NCD over an UNVERIFIED best-effort and never treats a backup as restorable. To confirm: do ONE coding read (and, if you can, one write) of HU_MGU with BimmerCode / E-Sys / Autel while capturing the ENET traffic (Wireshark), then run 'python installer/pid_capture.py <capture>' - its report lists the exact requests the tool sent to the MGU (unit 0x63). Read the coding-block identifiers off that report and set them here.",
+  "_fields": {
+    "block_did_base": "The hex identifier of the FIRST coding block (CAFD index 0). Block i is read with 22 <base+i> and written with 2E <base+i>. If your capture shows coding done a different way (e.g. RequestDownload 0x34 + TransferData 0x36 to a coding region, or a RoutineControl), tell us the capture and we extend the protocol - this per-DID form is only the simplest case.",
+    "security_access": "true if the capture shows a SecurityAccess (0x27) exchange is required before the coding write; false if the write is accepted in the extended session alone.",
+    "verified": "Set true ONLY after you have confirmed the above against a real HU_MGU and a round-trip (read, write back the same bytes, re-read identical) succeeded. 'verified': true is what turns backups into restorable coding."
+  },
+  "block_did_base": "0xF5A0",
+  "security_access": false,
+  "verified": false,
+  "confirmed_on": ""
+}
