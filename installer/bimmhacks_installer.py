@@ -34,7 +34,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.26.0'
+VERSION = '1.27.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -114,7 +114,8 @@ def popen_noinput(argv, **kw):
     on a real PC. A closed pipe is not a terminal anywhere."""
     p = subprocess.Popen(argv, stdin=subprocess.PIPE, **kw)
     p.stdin.close()
-    return p
+    p.stdin = None    # the child already has its (closed) read end; drop ours so communicate()/wait() do
+    return p          # not try to flush a closed file (ValueError on Python 3.12+)
 
 
 def preflight(log, need_ssh=True):
@@ -628,7 +629,10 @@ def do_verify_coding(log, backup_json, ip=None, gateway='auto', arch='id7'):
 
 
 def do_restore_coding(log, backup_json, ip=None, gateway='auto', arch='id7', dry_run=False, confirm=False):
-    """EXPERIMENTAL. Write the saved coding (NCD) back to the car with read-back verify. -> exit code."""
+    """Write the saved coding back over the verified protocol. A dry run lists what would be written and
+    needs nothing special; a real write needs the SecurityAccess key (a signed token this tool cannot
+    generate), so without a key provider the write is refused and you restore the saved .ncd with Autel /
+    E-Sys instead. -> exit code."""
     if not backup_json or not os.path.isfile(backup_json):
         raise InstallerError('Pick a coding backup (.json) to restore from.')
     args = ['restore', '--backup', backup_json]
@@ -638,7 +642,9 @@ def do_restore_coding(log, backup_json, ip=None, gateway='auto', arch='id7', dry
         args.append('--confirm-restore')
     code, _ = _run_coding(args, log, gateway=gateway, ip=ip, arch=arch)
     if code == 2:
-        raise InstallerError('The coding restore was refused (see the log above).')
+        raise InstallerError('Coding was not written: this tool cannot generate the SecurityAccess key the '
+                             'write needs (see the log above). Restore the saved .ncd with Autel / E-Sys / '
+                             'BimmerUtility, which hold the coding credential.')
     if code:
         raise InstallerError('The coding restore did not complete cleanly (see the log above). Finish it with '
                              'E-Sys / Autel from the saved .ncd files before relying on the car.')
@@ -1479,7 +1485,7 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
 
     if 'restore' in steps:
         log('')
-        log('== 3/4  Restore coding')
+        log('== 3/4  Coding safety net')
         bj = state['backup_json'] or latest_coding_backup(vin=vin)
         ncd = state['ncd']
         if bj and not state['backup_json']:
@@ -1489,23 +1495,19 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
                     ncd = bool(bj2.get('ncd_captured')) and bj2.get('ncd_protocol') == 'confirmed'
             except (OSError, ValueError):
                 ncd = False
-        if not bj or not ncd:
-            mark('restore', 'manual', 'the unit did not hand over its coding data - code HU_MGU by FA in '
-                 'E-Sys / BimmerCode, then fully power-cycle the car')
-            log('No coding data (NCD) was captured, so it cannot be written back from here. Code HU_MGU by FA')
-            log('(vehicle order) in E-Sys / BimmerCode, fully power-cycle the car, then run Install App Store.')
-            if 'store' in steps:
-                mark('store', 'manual', 'run it after the coding is restored and the car power-cycled')
-                log('')
-                log(one_click_summary(results))
-                return Done('Root is done. Restore the coding (code by FA), power-cycle, then install the App Store.'
-                            '\n\n' + one_click_summary(results))
+        if bj and ncd:
+            ncd_dir = bj[:-5] + '.ncd'
+            mark('restore', 'manual', 'coding saved as a real .ncd (%s) - restore with Autel / E-Sys only if a '
+                 'flash wipes it' % os.path.basename(ncd_dir))
+            log('Your coding is saved as a real .ncd here:')
+            log('  ' + ncd_dir)
+            log('Enabling SSH (rooting) does NOT change the coding, so nothing needs writing back now. If a')
+            log('flash ever wipes the coding, restore that .ncd with Autel / E-Sys / BimmerUtility - writing')
+            log('coding needs the SecurityAccess key those tools hold, which this tool does not generate.')
         else:
-            try:
-                do_restore_coding(log, bj, gateway=gateway, arch=arch or 'id7', confirm=True)
-            except InstallerError as e:
-                stop('restore', e)
-            mark('restore', 'done', os.path.basename(bj))
+            mark('restore', 'manual', 'no coding data captured - code HU_MGU by FA in E-Sys / BimmerCode if needed')
+            log('No coding data was captured. The coding is still on the car (rooting does not change it). If it')
+            log('ever needs restoring, code HU_MGU by FA (vehicle order) in E-Sys / BimmerCode, then power-cycle.')
 
     if 'store' in steps:
         log('')
@@ -1785,8 +1787,9 @@ def run_gui():
     kicker(c0, 'Everything in one place')
     title(c0, 'One-click setup')
     para(c0, 'Wired ENET cable, ignition on, battery charger on. 1) Identify the car. 2) Tick what to do. '
-             '3) Run all - it backs up the coding, roots the head unit, puts the coding back and installs the '
-             'App Store, in that order, and stops safely at the first problem telling you where.', wrap=470)
+             '3) Run all - it saves the coding as a real .ncd, roots the head unit and installs the App Store, '
+             'in that order, and stops safely at the first problem telling you where. (Rooting does not change '
+             'the coding; restore the .ncd with Autel / E-Sys only if a flash ever wipes it.)', wrap=470)
     oc_steps = {
         'flash': tk.BooleanVar(value=True),
         'restore': tk.BooleanVar(value=True),
@@ -1822,7 +1825,7 @@ def run_gui():
                     state='disabled', variable=tk.BooleanVar(value=True)).pack(anchor='w', padx=20, pady=(10, 0))
     ttk.Checkbutton(c0, text='Flash + enable SSH  (skip if this car is already rooted)',
                     variable=oc_steps['flash']).pack(anchor='w', padx=20, pady=(4, 0))
-    ttk.Checkbutton(c0, text='Restore coding after the flash  (experimental; uses the backup just taken)',
+    ttk.Checkbutton(c0, text='Coding safety net  (saves a real .ncd; rooting does not change coding)',
                     variable=oc_steps['restore']).pack(anchor='w', padx=20, pady=(4, 0))
     ttk.Checkbutton(c0, text='Install the App Store  (restarts the head unit; the car needs internet)',
                     variable=oc_steps['store']).pack(anchor='w', padx=20, pady=(4, 0))
@@ -1845,7 +1848,8 @@ def run_gui():
             if (arch or '').startswith('id8'):
                 lines.append('id8: bdc3 = M2/M3/M4/X3M/X4M, bcp = X7 LCI / XM / U-chassis. Is %s right?' % arch)
         if 'restore' in steps:
-            lines.append('The coding restore is experimental; keep E-Sys / BimmerCode ready.')
+            lines.append('Coding is saved as a real .ncd; rooting does not change it. Restore with Autel / E-Sys only '
+                         'if a flash ever wipes it.')
         lines.append('Wired ENET, ignition on, battery charger on. Run now?')
         if not messagebox.askokcancel('Run all', '\n'.join(lines)):
             return
@@ -1866,10 +1870,9 @@ def run_gui():
     kicker(b0, 'Backups  ·  all cars')
     title(b0, 'Backup & restore')
     para(b0, 'Every coding backup this tool has taken, newest first. Pick one to verify it against the car, '
-             'dry-run it, or write it back. Data: "full" = coding captured over a confirmed protocol '
-             '(restorable here); "unver" = bytes read over the unverified protocol (NOT trusted - re-code '
-             'by FA); "info" = versions only (re-code by FA). Today everything reads "unver" or "info" until '
-             'the protocol is confirmed with a real coding capture.', wrap=330)
+             'dry-run it, or write it back. Data: "full" = coding captured as a real .ncd (restore with Autel / '
+             'E-Sys / BimmerUtility); "info" = versions only (re-code by FA). Writing coding back from here '
+             'needs the SecurityAccess key those tools hold, which this tool does not generate.', wrap=330)
     bt = ttk.Treeview(b0, columns=('vin', 'taken', 'data'), show='headings', height=7, selectmode='browse')
     for col, head, wd in (('vin', 'VIN', 150), ('taken', 'Taken (UTC)', 116), ('data', 'Data', 52)):
         bt.heading(col, text=head, anchor='w')
@@ -1905,17 +1908,17 @@ def run_gui():
                                      'ever goes back to the car it came from.' % (b['vin'], vin))
                 return
             if not b['ncd']:
-                why = ('read coding bytes over the UNVERIFIED protocol, which are not confirmed to be the real '
-                       'coding' if b['data'] == 'unver' else 'holds the coding versions only (no coding data)')
-                messagebox.showinfo('Restore coding', 'That backup %s, so it cannot be written back from here. '
-                                    'Code HU_MGU by FA in E-Sys / BimmerCode instead (the saved CAFD versions tell '
-                                    'you which). To make the coding-data path real, confirm the protocol with '
-                                    'pid_capture.py.' % why)
+                messagebox.showinfo('Restore coding', 'That backup holds the coding VERSIONS only (no coding data), '
+                                    'so there is nothing to write back. Code HU_MGU by FA in E-Sys / BimmerCode (the '
+                                    'saved CAFD versions tell you which), or retake the backup on a unit that hands '
+                                    'its coding over.')
                 return
-            if not messagebox.askyesno('Restore coding (experimental)',
-                                       'Write the coding from %s (taken %s) back to the car?\n\nEXPERIMENTAL: every '
-                                       'block is read back and checked, and it refuses unless the car\'s CAFD versions '
-                                       'and VIN match. Keep E-Sys / Autel ready. Continue?' % (b['vin'], b['taken'])):
+            if not messagebox.askyesno('Restore coding',
+                                       'The coding from %s (taken %s) is saved as a real .ncd. Writing it back needs '
+                                       'the SecurityAccess key, which is a signed token this tool cannot generate - so '
+                                       'the reliable path is to restore that .ncd with Autel / E-Sys / BimmerUtility.'
+                                       '\n\nClick Yes to TRY the write anyway (it stops safely, writing nothing, if the '
+                                       'key is refused); No to cancel and use Autel / E-Sys.' % (b['vin'], b['taken'])):
                 return
         path = b['path']
 
@@ -1935,7 +1938,7 @@ def run_gui():
     button(bb2, 'Refresh', refresh_backups)
     button(bb2, 'Open folder', lambda: (os.makedirs(CODING_BACKUP_DIR, exist_ok=True), _open_path(CODING_BACKUP_DIR)))
     bb3 = row(b0, pady=(0, 12))
-    button(bb3, 'Restore (experimental)', lambda: on_bk('restore'), style='Danger.TButton')
+    button(bb3, 'Restore (needs key)', lambda: on_bk('restore'), style='Danger.TButton')
 
     # ======================================================= 1. Root access (+ coding backup / restore)
     p1 = section('Root access')
@@ -2071,17 +2074,17 @@ def run_gui():
            'Head unit stuck on the blue programming screen? Leave programming mode and reboot it to normal.\n\n'
            'No flash and no write - it just sends the end-of-programming routines and restarts the unit.'))
 
-    # ---- right: experimental coding restore -------------------------------------------------------
+    # ---- right: coding restore --------------------------------------------------------------------
     c1b = card(r1c, pady=(0, 10), padx=(6, 22))
-    kicker(c1b, 'Coding  ·  experimental')
+    kicker(c1b, 'Coding  ·  restore')
     title(c1b, 'Restore the coding after a flash')
-    para(c1b, 'A flash wipes the head unit\'s coding. "Back up coding" always saves the reliable part - the CAFD '
-              'versions + VIN - which you restore by coding HU_MGU by FA in E-Sys / BimmerCode. It also reads the '
-              'coding data (NCD) over an UNVERIFIED protocol; those bytes are NOT trusted and writing them back is '
-              'blocked until the protocol is confirmed (installer/coding-protocol.sample.json).', wrap=320)
-    notice(c1b, 'Today "Restore" is blocked for unverified backups - use E-Sys / BimmerCode (code by FA). To make '
-                'write-back real, confirm the coding protocol from one captured session (pid_capture.py). "Verify" '
-                'and "Dry run" never write to the car.', wrap=300)
+    para(c1b, 'A flash wipes the head unit\'s coding (rooting / enabling SSH does not). "Back up coding" saves a '
+              'real .ncd - the actual coding bytes, in the Motorola S-record format E-Sys / BimmerUtility / Autel '
+              'read - plus the CAFD versions + VIN. The reliable way to put coding back is to restore that .ncd '
+              'with Autel / E-Sys / BimmerUtility.', wrap=320)
+    notice(c1b, 'Writing coding from here needs the SecurityAccess key - a signed token this tool cannot generate - '
+                'so "Restore" stops safely (writing nothing) unless a key provider is set; restore the saved .ncd '
+                'with Autel / E-Sys instead. "Verify" and "Dry run" never write to the car.', wrap=300)
     bf = row(c1b, pady=(6, 2))
     ttk.Label(bf, text='Backup', style='Muted.TLabel').pack(side='left', padx=(4, 8))
     button(bf, 'Browse', lambda: _pick_backup(), side='right')
@@ -2102,21 +2105,23 @@ def run_gui():
         _, _, _, arch = conn_values()
         bk = restore_var.get().strip()
         if not dry and not messagebox.askyesno(
-                'Restore coding (experimental)',
-                'Write the saved coding (NCD) back to the car?\n\nThis is EXPERIMENTAL. A wrong coding write can '
-                'leave the HMI partly-coded. Only run it on a car you can recover with E-Sys / Autel, and only '
-                'with a backup this tool took from THIS car.\n\nEvery block is read back and checked. Continue?'):
+                'Restore coding',
+                'Write the saved coding back to the car?\n\nWriting coding needs the SecurityAccess key, a signed '
+                'token this tool cannot generate - so the reliable path is to restore the saved .ncd with Autel / '
+                'E-Sys / BimmerUtility. It refuses unless the car\'s CAFD versions and VIN match the backup.\n\n'
+                'Click Yes to TRY the write (it stops safely, writing nothing, if the key is refused); No to cancel '
+                'and use Autel / E-Sys.'):
             return
         def w():
             do_restore_coding(log, bk, arch=arch, dry_run=dry, confirm=not dry)
         start(w, 'Coding dry-run done - see the activity log.' if dry else
-              'Coding restore finished - see the activity log. Verify the car, and finish with E-Sys / Autel if any block failed.')
+              'Coding restore finished - see the activity log. Verify the car, and finish with E-Sys / Autel if any DID failed.')
 
     vr = row(c1b, pady=(6, 2))
     button(vr, 'Verify coding', on_verify)
     button(vr, 'Dry run', lambda: on_restore(True))
     vr2 = row(c1b, pady=(0, 12))
-    button(vr2, 'Restore coding (experimental)', lambda: on_restore(False), style='Danger.TButton')
+    button(vr2, 'Restore coding (needs key)', lambda: on_restore(False), style='Danger.TButton')
 
     # ======================================================= 2. App Store
     p2 = section('App Store')
@@ -2497,7 +2502,8 @@ def main(argv=None):
     ap.add_argument('--no-ncd', action='store_true', help='backup-coding: snapshot only, do not read the coding data')
     ap.add_argument('--dry-run', action='store_true', help='restore-coding: show what would be written, write nothing')
     ap.add_argument('--confirm-restore', action='store_true',
-                    help='restore-coding: I accept this is experimental and can leave the HMI partly-coded, E-Sys/Autel ready')
+                    help='restore-coding: I accept a coding write can leave the HMI partly-coded, E-Sys/Autel ready '
+                         '(a real write also needs the SecurityAccess key this tool cannot generate)')
     ap.add_argument('--repo', help='install-our-apps / usb-repo: a GitHub owner/repo source')
     ap.add_argument('--stage', help='install-*-apps / usb-repo: stage the apps to this folder / USB for offline install')
     ap.add_argument('--no-renderer', action='store_true', help='store-install: leave out the renderer')

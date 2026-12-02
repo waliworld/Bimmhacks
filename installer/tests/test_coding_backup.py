@@ -85,24 +85,33 @@ class CodingSnapshot(unittest.TestCase):
         self.assertEqual(snap['mgu_ip'][0], '169.254.36.47')
         self.assertIn('480A01', snap['dtcs'])
         self.assertIn('B7F8E5', snap['dtcs'])
-        # the fake car answers the NCD reads, but without a confirmed coding-protocol.json the bytes are
-        # labelled UNVERIFIED (not treated as restorable coding)
+        # coding is read over the VERIFIED protocol (22 per DID from 0x3000, contiguous until a gap) and
+        # saved as a real SREC .ncd - so it is a confirmed, restorable backup
         self.assertTrue(snap['ncd_captured'])
-        self.assertEqual(snap['ncd_protocol'], 'unverified')
-        self.assertEqual([b['cafd'] for b in snap['ncd_blocks']], ['000000AB', '000000AC'])
-        self.assertTrue(all(b['ncd_len'] > 0 for b in snap['ncd_blocks']))
-        # both files exist, the JSON round-trips, the text names every CAFD, and the .ncd folder has them
+        self.assertEqual(snap['ncd_protocol'], 'confirmed')
+        self.assertEqual(snap['coding']['cafd'], '000000AB')      # HU_MGU's first CAFD id
+        self.assertEqual(sorted(snap['coding']['dids']),
+                         ['0x3000', '0x3001', '0x3002', '0x3003', '0x3004', '0x3005'])
+        self.assertEqual(snap['coding']['dids']['0x3000'], '112233')   # read byte-for-byte off the car
+        # both files exist, the JSON round-trips, the .ncd folder holds a real S-record file that parses
+        # back to exactly the DIDs read
         base = path[:-4]
         with open(base + '.json') as f:
             data = json.load(f)
         self.assertEqual(data['vin'], VIN)
         self.assertEqual(sorted(data['ncd_files']), sorted(os.listdir(base + '.ncd')))
         self.assertTrue(all(n.endswith('.ncd') for n in data['ncd_files']))
+        import srec
+        with open(os.path.join(base + '.ncd', data['ncd_files'][0]), encoding='ascii') as f:
+            parsed = srec.parse_ncd(f.read())
+        self.assertEqual(parsed['cafd_id'], '000000AB')
+        self.assertEqual(parsed['did_data'][0x3000], b'\x11\x22\x33')
+        self.assertEqual(len(parsed['did_data']), 6)
         with open(base + '.txt') as f:
             text = f.read()
         self.assertIn('CAFD_000000AB', text)
         self.assertIn('CAFD_000000AC', text)
-        self.assertIn('UNVERIFIED protocol', text)       # honest: not claimed as restorable coding
+        self.assertIn('real SREC .ncd', text)            # honest: a genuine restorable coding backup
 
     def test_preflight_read_only_coding_backup_is_taken(self):
         # the read-only preflight backup is a SEPARATE, independent operation from the NCD backup: the
@@ -126,10 +135,12 @@ class CodingSnapshot(unittest.TestCase):
             services = car.services()
             requests = list(car.requests)
         self.assertTrue(requests, 'the snapshot asked the car something')
-        self.assertTrue(services <= {0x22, 0x19}, 'only ReadDataByIdentifier / ReadDTCInformation, saw %s'
+        # reading coding enters the extended diagnostic session (10 03) - which writes nothing and reverts
+        # on the S3 timeout - then reads with 0x22; faults come from 0x19. Nothing that writes or reprograms.
+        self.assertTrue(services <= {0x22, 0x19, 0x10}, 'only session-control / reads, saw %s'
                         % sorted(hex(s) for s in services))
-        for _dst, payload in requests:      # and nothing that writes, clears, resets or reprograms
-            self.assertNotIn(payload[0], (0x2E, 0x2F, 0x31, 0x14, 0x10, 0x11, 0x27, 0x34, 0x36, 0x37, 0x3D, 0x85))
+        for _dst, payload in requests:      # no write, clear, reset, security-access or reprogram
+            self.assertNotIn(payload[0], (0x2E, 0x2F, 0x31, 0x14, 0x11, 0x27, 0x34, 0x36, 0x37, 0x3D, 0x85))
 
     def test_vin_comes_from_discovery_not_the_command_line(self):
         from mgu7 import discovery

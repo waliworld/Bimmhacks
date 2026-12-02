@@ -19,6 +19,15 @@ and, for the root tool's `enable` / `persist` flow (never a flash):
   31 02 A0 FD      stop debug mode: B7F8E5 goes away (.debug_on = False)
   31 03 A0 FD      the routine's results
   10 xx / 3E 00    session control / tester present
+
+and the VERIFIED HU_MGU coding protocol installer/coding_backup.py uses:
+  22 30xx          read a coding DID (0x3000..) from the coding store
+  27 01 / 27 02    SecurityAccess requestSeed / sendKey (any 32-byte key is accepted here, counted in
+                   .security_ok) - a real car returns a signed seed and checks a signed key
+  2E 30xx <data>   write a coding DID (gated by .coding_write and, like the car, by SecurityAccess)
+  31 01 0F01       finalise/validate routine (positive)
+  2E 37FE <vin>    short-VIN pairing (stored in .short_vin)
+  11 01            ECUReset (positive); 14 ...  ClearDTC (positive)
 With ssh_port set it also listens there (and accepts, then closes), so the tool's "is port 22
 open" probe succeeds; the ssh command itself is faked by fake_ssh.sh on PATH.
 
@@ -50,31 +59,26 @@ def svk_record(t, version, a, b, c):
 class FakeCar:
     CHALLENGE = '00112233445566778899AABBCCDDEEFF' * 2
 
-    # the per-coding-block NCD store, keyed by block index (the i-th CAFD in the SVK). Read with
-    # 22 F5A0+i, written with 2E F5A0+i - the mechanism installer/coding_backup.py uses. Default: a
-    # little coding data for each CAFD so backup->restore round-trips.
-    NCD_BASE = 0xF5A0
-
-    # the root tool's read-only preflight backup scans the coding store 0x3000-0x3FFF and identification
-    # 0xF100-0xF1FF (ReadDataByIdentifier). A few contiguous blocks so the scan's silent-run cutoff does
-    # not stop it early; absent DIDs fall through to the normal negative reply.
+    # The coding store: real coding DIDs, read with 22 30xx and written with 2E 30xx - the VERIFIED
+    # mechanism installer/coding_backup.py uses. read_coding() walks CONTIGUOUSLY from 0x3000, so the
+    # default block is contiguous (a gap at 0x3006 ends the read). The root tool's read-only preflight
+    # scans this same 0x3000-0x3FFF region plus identification 0xF100-0xF1FF.
     CODING_STORE = {0x3000: b'\x11\x22\x33', 0x3001: b'\xAA\xBB', 0x3002: b'\x01',
                     0x3003: b'\xDE\xAD\xBE\xEF', 0x3004: b'\x00', 0x3005: b'\x7F\x7F'}
     IDENT_STORE = {0xF100: b'\x01\x02', 0xF102: b'\x03'}
+    SEED = bytes.fromhex('A1B2C3D4')              # 27 01 requestSeed response seed (fixed, for tests)
 
     def __init__(self, vin='WBA12345678901234', svk=None, dtcs=None, mgu_ip='169.254.36.47',
                  host='127.0.0.1', tcp_port=6801, udp_port=6811, ssh_port=None, debug_on=True,
-                 ncd=None, coding_write=True, coding_store=None):
+                 coding_write=True, coding_store=None):
         self.vin = vin
         self.coding_store = dict(self.CODING_STORE if coding_store is None else coding_store)
         self.svk = DEFAULT_SVK if svk is None else svk
         self.dtcs = [('480A01', 0x09)] if dtcs is None else list(dtcs)
         self.debug_on = debug_on                  # the B7F8E5 DTC is reported while this is on
         self.coding_write = coding_write          # False: the unit refuses coding writes (NRC 0x33)
-        if ncd is None:
-            cafds = [r for r in self.svk if r[0] == 5]
-            ncd = {i: bytes([0x10 + i] + [0xA0 + i, 0x00, i, 0xFF]) for i in range(len(cafds))}
-        self.ncd = dict(ncd)
+        self.security_ok = 0                      # count of accepted 27 02 sendKey
+        self.short_vin = None                     # last 2E 37FE payload
         self.mgu_ip = mgu_ip
         self.host, self.tcp_port, self.udp_port, self.ssh_port = host, tcp_port, udp_port, ssh_port
         self.requests = []
@@ -157,21 +161,34 @@ class FakeCar:
             return b'\x71\x02\xA0\xFD'
         if payload[:4] == b'\x31\x03\xA0\xFD':
             return b'\x71\x03\xA0\xFD' + (b'\x00' if self.debug_on else b'\x01')
-        if sid == 0x22 and len(payload) == 3 and (payload[1] << 8 | payload[2]) >= self.NCD_BASE:
-            idx = (payload[1] << 8 | payload[2]) - self.NCD_BASE     # read a coding block (NCD)
-            if idx in self.ncd:
-                return bytes((0x62, payload[1], payload[2])) + self.ncd[idx]
-            return bytes((0x7F, 0x22, 0x31))                  # requestOutOfRange
-        if sid == 0x2E and len(payload) >= 3 and (payload[1] << 8 | payload[2]) >= self.NCD_BASE:
-            idx = (payload[1] << 8 | payload[2]) - self.NCD_BASE     # write a coding block (NCD)
-            if not self.coding_write:
-                return bytes((0x7F, 0x2E, 0x33))              # securityAccessDenied
-            if self.coding_write != 'lie':                   # 'lie': reply OK but do not store (read-back differs)
-                self.ncd[idx] = bytes(payload[3:])
-            return bytes((0x6E, payload[1], payload[2]))
+        if payload[:2] == b'\x27\x01':                        # SecurityAccess requestSeed
+            return b'\x67\x01' + self.SEED
+        if payload[:2] == b'\x27\x02':                        # SecurityAccess sendKey (any key accepted)
+            self.security_ok += 1
+            return b'\x67\x02'
+        if sid == 0x2E and len(payload) >= 3:                 # WriteDataByIdentifier
+            did = payload[1] << 8 | payload[2]
+            if did == 0x37FE:                                 # short-VIN pairing (not coding data)
+                self.short_vin = bytes(payload[3:])
+                return bytes((0x6E, payload[1], payload[2]))
+            if 0x3000 <= did <= 0x3FFF:                       # a coding DID
+                if not self.coding_write:
+                    return bytes((0x7F, 0x2E, 0x33))          # securityAccessDenied
+                if not self.security_ok:
+                    return bytes((0x7F, 0x2E, 0x33))          # a real car gates the write on SecurityAccess
+                if self.coding_write != 'lie':               # 'lie': reply OK but do not store (verify differs)
+                    self.coding_store[did] = bytes(payload[3:])
+                return bytes((0x6E, payload[1], payload[2]))
+            return bytes((0x7F, 0x2E, 0x31))                  # requestOutOfRange
+        if payload[:4] == b'\x31\x01\x0F\x01':                # finalise / validate coding
+            return b'\x71\x01\x0F\x01'
+        if sid == 0x11 and len(payload) >= 2:                 # ECUReset
+            return bytes((0x51, payload[1]))
+        if sid == 0x14:                                       # ClearDiagnosticInformation
+            return b'\x54'
         if sid == 0x10 and len(payload) >= 2:
             return bytes((0x50, payload[1], 0x00, 0x32, 0x01, 0xF4))
-        if sid == 0x22 and len(payload) == 3:                 # coding store / identification read (preflight)
+        if sid == 0x22 and len(payload) == 3:                 # coding store / identification read
             did = payload[1] << 8 | payload[2]
             store = self.coding_store if 0x3000 <= did <= 0x3FFF else self.IDENT_STORE
             if did in store:

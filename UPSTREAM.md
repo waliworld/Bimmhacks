@@ -32,10 +32,10 @@ This project bundles three upstream repositories, each copied unchanged except w
   writes to `data/enrollments/<VIN>/` are never committed or shipped.
 - The installer calls its `ssh_enable.py` as a subprocess; it needs the `cryptography` Python
   package, which the installer installs on demand (`pip install --user cryptography`).
-- `installer/coding_backup.py` keeps our NCD backup / restore exactly as it was, and adds a **separate,
-  independent** `preflight` command (`preflight_backup()`, reusing `mgu7.preflight.backup`). The two are
-  not coupled: "Back up coding" writes only the NCD backup, "Read-only backup" writes only the preflight
-  record. The vendored `tools/idrive7-8-ssh-root/tests/test_preflight.py` validates preflight in CI.
+- `installer/coding_backup.py` holds our coding backup/restore engine and adds a **separate, independent**
+  `preflight` command (`preflight_backup()`, reusing `mgu7.preflight.backup`). The two are not coupled:
+  "Back up coding" writes the real `.ncd` + manifest, "Read-only backup" writes only the preflight record.
+  The vendored `tools/idrive7-8-ssh-root/tests/test_preflight.py` validates preflight in CI.
 
 ## 3. `tools/mgu-store/` — the on-car App Store
 
@@ -123,13 +123,17 @@ This project bundles three upstream repositories, each copied unchanged except w
 
 ## Bimmhacks additions (not upstream)
 
-- `installer/coding_backup.py` is the coding engine: over ENET (reusing the vendored `mgu7` package) it
-  takes a snapshot (CAFD versions / VIN / IP / faults) and, where the unit hands it over, backs up the
-  coding data (NCD) as E-Sys-compatible `.ncd` files, then can **verify** and **restore** it. Restore is
-  experimental and safe-by-construction: it writes only the NCD it read, only to the identifiers it read,
-  gates on a CAFD-versions-and-VIN match, requires a typed confirmation and reads every block back.
-  Tests: `installer/tests/test_coding_restore.py` (round-trip, the gates, dry-run writes nothing, a
-  refused or non-sticking write is reported).
+- `installer/coding_backup.py` is the coding engine: over ENET/DoIP (reusing the vendored `mgu7` package)
+  it takes a snapshot (CAFD versions / VIN / IP / faults) and, where the unit hands it over, backs up the
+  coding data as a real **`.ncd`** (Motorola S-record, `installer/srec.py` — byte-identical to a
+  BimmerUtility backup), then can **verify** and **restore** it. The protocol is the VERIFIED HU_MGU one
+  (read `22 30xx`, write `2E 30xx`, SecurityAccess, finalise/short-VIN/reset/clear). Restore is
+  safe-by-construction: it writes only the DIDs it read, gates on a CAFD-versions-and-VIN match, and
+  requires a typed confirmation. The one piece not derivable from a capture is the SecurityAccess key (the
+  `27 02` signed token), so without a key provider the write stops safely and the `.ncd` is restored with
+  Autel / E-Sys / BimmerUtility. Tests: `installer/tests/test_coding_restore.py` (round-trip with a test
+  key, the gates, dry-run writes nothing, a no-key write writes nothing, a refused write is reported) and
+  `installer/tests/test_coding_backup.py` (the `.ncd` parses back to the DIDs read).
 - `idrive7-apps/apps/bimmhacks_hello/` is a small original example app (MIT, part of this project)
   that builds with the idrive7-apps kit; it is the starter for `docs/MAKE-YOUR-OWN-APP.md`.
 - `idrive7-apps/apps/bimmhacks_tuner/` is an original app (MIT, part of this project): gauges, CSV

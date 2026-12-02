@@ -91,14 +91,17 @@ class Harness(unittest.TestCase):
 class FullSetup(Harness):
     def test_everything_runs_in_order(self):
         r = bi.do_full_setup(self.lines.append, VIN, 'id8-bdc3', ['backup', 'flash', 'restore', 'store'])
-        self.assertEqual(self.order(), ['backup', 'flash', 'restore', 'restart', 'store'])
+        # coding is NOT auto-written (the SecurityAccess key is a signed token this tool cannot make), so
+        # the restore step never touches the car - the real .ncd is saved and the Store still installs
+        self.assertEqual(self.order(), ['backup', 'flash', 'store'])
         flash = dict(self.calls)['flash']
         self.assertTrue(flash['backup_confirmed'])
         self.assertEqual(flash['arch'], 'id8-bdc3')
-        self.assertTrue(dict(self.calls)['restore']['confirm'])
         self.assertTrue(dict(self.calls)['store']['restart'])
         self.assertIsInstance(r, bi.Done)
         self.assertIn('DONE', str(r))
+        self.assertIn('TO DO', str(r))          # restore is a saved-.ncd safety net, flagged to do if needed
+        self.assertIn('.ncd', str(r))
 
     def test_stops_at_the_first_failure(self):
         self.fail = 'flash'
@@ -110,11 +113,13 @@ class FullSetup(Harness):
         self.assertIn('DONE    Back up coding', msg)
         self.assertIn('FAILED  Flash + enable SSH', msg)
 
-    def test_backup_without_coding_data_holds_the_store(self):
+    def test_backup_without_coding_data_still_roots_and_installs(self):
+        # versions-only backup: the coding is still on the car (rooting does not change it), so the Store
+        # installs anyway; restore is flagged as a manual code-by-FA only if it is ever needed
         self.ncd = False
         r = bi.do_full_setup(self.lines.append, VIN, 'id7', ['backup', 'flash', 'restore', 'store'])
-        self.assertEqual(self.order(), ['backup', 'flash'], 'no restore of versions-only data, no Store yet')
-        self.assertIn('code by FA', str(r))
+        self.assertEqual(self.order(), ['backup', 'flash', 'store'])
+        self.assertIn('code HU_MGU by FA', str(r))
         self.assertIn('TO DO', str(r))
 
     def test_a_flash_always_backs_up_first(self):

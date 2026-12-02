@@ -1,12 +1,12 @@
 {
-  "_README": "Copy this file to 'coding-protocol.json' (same folder) ONLY once the values below are confirmed from a REAL coding capture. While coding-protocol.json is absent, the tool reads/writes NCD over an UNVERIFIED best-effort and never treats a backup as restorable. To confirm: do ONE coding read (and, if you can, one write) of HU_MGU with BimmerCode / E-Sys / Autel while capturing the ENET traffic in Wireshark (capture filter: tcp port 6801 or tcp port 13400 - HSFZ or DoIP; an Autel uses DoIP on 13400), then run 'python installer/pid_capture.py <capture>' - its report lists the requests the tool sent to the head unit (HSFZ address 0x63, or the MGU's DoIP logical address). Read the coding-block identifiers off that report and set them here.",
+  "_README": "You do NOT need this file. The HU_MGU coding protocol is built in and verified (coding is read with 22 30xx and written with 2E 30xx; the .ncd is a Motorola S-record whose bytes equal the 2E payloads on the wire). Copy this to 'coding-protocol.json' (same folder) ONLY to code a DIFFERENT ECU / head-unit family whose coding DIDs live somewhere other than 0x3000..0x30FF. The apply sequence, the SREC format and all the safety gates stay the same; this file only moves the DID window the tool reads/writes.",
   "_fields": {
-    "block_did_base": "The hex identifier of the FIRST coding block (CAFD index 0). Block i is read with 22 <base+i> and written with 2E <base+i>. If your capture shows coding done a different way (e.g. RequestDownload 0x34 + TransferData 0x36 to a coding region, or a RoutineControl), tell us the capture and we extend the protocol - this per-DID form is only the simplest case.",
-    "security_access": "true if the capture shows a SecurityAccess (0x27) exchange is required before the coding write; false if the write is accepted in the extended session alone.",
-    "verified": "Set true ONLY after you have confirmed the above against a real HU_MGU and a round-trip (read, write back the same bytes, re-read identical) succeeded. 'verified': true is what turns backups into restorable coding."
+    "did_start": "The first coding DID to read/write (hex). HU_MGU is 0x3000; set this only for another ECU whose coding block starts elsewhere.",
+    "did_max": "Stop scanning coding DIDs at this id (hex). The read walks contiguously from did_start until the first DID that does not answer, so did_max is just an upper bound."
   },
-  "block_did_base": "0xF5A0",
-  "security_access": false,
-  "verified": false,
+  "_security_access_note": "Writing coding needs a SecurityAccess key (the 32-byte 27 02 response). It is a SIGNED token that cannot be computed from a capture, so this tool cannot generate it - the saved .ncd is restored with Autel / E-Sys / BimmerUtility, which hold the coding credential. This file cannot supply a key.",
+  "_new_ecu_note": "Before trusting this for a new ECU, confirm its coding window with ONE captured coding session (installer/pid_capture.py on a Wireshark capture - tcp port 6801 for HSFZ/ENET, tcp port 13400 for DoIP/Autel): the report lists the 22/2E DIDs the real tool used. Set did_start/did_max from that, and sanity-check that a backup's .ncd round-trips (parse_ncd of the file equals the bytes read).",
+  "did_start": "0x3000",
+  "did_max": "0x30FF",
   "confirmed_on": ""
 }

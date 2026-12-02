@@ -215,8 +215,8 @@ class Doip(unittest.TestCase):
             d = doip_msg(self.MGU, self.TOOL, uds)
             pkts.append((t, packet(CAR_IP, TESTER_IP, pc.DOIP_PORT, TPORT, cseq, d))); cseq += len(d); t += 0.01
         tx([0x10, 0x03]); rx([0x50, 0x03, 0x00, 0x32, 0x01, 0xF4])         # extended session
-        tx([0x22, 0xF5, 0xA0]); rx([0x62, 0xF5, 0xA0, 0x11, 0x22, 0x33])    # coding READ of block 0
-        tx([0x2E, 0xF5, 0xA0, 0x11, 0x22, 0x33]); rx([0x6E, 0xF5, 0xA0])    # coding WRITE of block 0
+        tx([0x22, 0x30, 0x00]); rx([0x62, 0x30, 0x00, 0x11, 0x22, 0x33])    # coding READ of DID 0x3000
+        tx([0x2E, 0x30, 0x00, 0x11, 0x22, 0x33]); rx([0x6E, 0x30, 0x00])    # coding WRITE of DID 0x3000
         out = struct.pack('<IHHiIII', 0xa1b2c3d4, 2, 4, 0, 0, 65535, 1)
         for ts, pkt in pkts:
             out += struct.pack('<IIII', int(ts), int((ts % 1) * 1e6), len(pkt), len(pkt)) + pkt
@@ -233,11 +233,11 @@ class Doip(unittest.TestCase):
         unit = '0x%02X' % self.MGU
         self.assertIn(unit, r['units'], 'coding traffic is grouped under the MGU DoIP address')
         reads = {e['id']: e for e in r['units'][unit]['reads']}
-        self.assertIn('F5A0', reads)                       # the coding block read
-        self.assertEqual(reads['F5A0']['sample'], '112233')
+        self.assertIn('3000', reads)                       # the coding DID read
+        self.assertEqual(reads['3000']['sample'], '112233')
         writes = {e['request'][:2] for e in r['units'][unit]['other']}
-        self.assertIn('2E', writes)                        # the coding block WRITE is captured too
-        self.assertTrue(any('WriteDataByIdentifier 2EF5A0' in x for x in r['did_more_than_read']))
+        self.assertIn('2E', writes)                        # the coding DID WRITE is captured too
+        self.assertTrue(any('WriteDataByIdentifier 2E3000' in x for x in r['did_more_than_read']))
 
 
 if __name__ == '__main__':

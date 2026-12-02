@@ -13,15 +13,17 @@ from the car's own screen.
   must confirm, in a warning, that you already have a backup from another tool. A unit stuck on the blue
   programming screen is recovered with **Fix blue screen** (the root tool's `exit-prog`, no flash).
 - **Coding backup** — two independent backups, your choice:
-  - **Back up coding** — our NCD backup: reads the CAFD coding versions, VIN, faults and, where the unit
-    hands it over, the per-CAFD coding data (NCD) as E-Sys-compatible `.ncd` files. These feed the
-    **experimental restore** card (Verify / Dry run / Restore, gated, read-back verified) that can write
-    the coding back.
+  - **Back up coding** — reads the CAFD coding versions, VIN, faults and, where the unit hands it over, the
+    coding data itself as a real **`.ncd`** (Motorola S-record — byte-for-byte what the head unit holds, the
+    format **E-Sys / BimmerUtility / Autel** restore from). This is the copy you put back after a flash. The
+    restore card (Verify / Dry run / Restore) runs the **verified** read (`22`) / write (`2E`) protocol; the
+    write is gated on a CAFD+VIN match and on **SecurityAccess**, whose signed key this tool can't generate,
+    so without a key provider it stops safely and you restore the `.ncd` with Autel / E-Sys.
   - **Read-only backup** — the root tool's read-only coding backup: scans the coding store
     (0x3000-0x3FFF) + identification, reads twice and verifies, and writes `coding_MGU.txt` +
     a `RESTORE.txt` that steers restore to VO / code-by-FA re-coding. It never writes to the car.
-  - Keep BimmerCode / E-Sys / Autel ready: a wrong coding write can leave the HMI partly-coded, and VO
-    re-coding is the dependable restore.
+  - Keep BimmerCode / E-Sys / Autel ready: they hold the coding credential, and a wrong coding write can
+    leave the HMI partly-coded.
 - **App Store** — install the on-car [mgu-store](https://github.com/robertnisipeanu/mgu-store) (its
   renderer and internet uplink), restart the head unit so it comes up, and add **RideTube** (and your
   own GitHub repo) to the Store's sources in one click. From there the client browses, installs and
@@ -42,7 +44,7 @@ gates. Build and use: [docs/POCKET.md](docs/POCKET.md) (`installer/pocket_server
 
 <table>
 <tr>
-<td width="50%"><img src="installer/screenshots/01-one-click.png" alt="One-click"><br><sub><b>One-click.</b> Identify the car, tick the steps, Run all: backup → flash → restore coding → App Store. Every backup for every car on the right, with Verify / Dry run / Restore.</sub></td>
+<td width="50%"><img src="installer/screenshots/01-one-click.png" alt="One-click"><br><sub><b>One-click.</b> Identify the car, tick the steps, Run all: backup → flash → App Store (coding is saved as a real .ncd; rooting doesn't change it). Every backup for every car on the right, with Verify / Dry run / Restore.</sub></td>
 <td width="50%"><img src="installer/screenshots/02-root-access.png" alt="Root access"><br><sub><b>Root access.</b> The same steps one button at a time: back up the coding, detect the head unit, flash + enable SSH; Fix blue screen; the coding-restore card on the right.</sub></td>
 </tr>
 <tr>
@@ -58,19 +60,20 @@ gates. Build and use: [docs/POCKET.md](docs/POCKET.md) (`installer/pocket_server
 Six tabs. **One-click** does the whole job from one screen; the other tabs are the same steps one at a time:
 
 - **One-click.** **Identify car** (read-only) fills the VIN and the head unit from one status read. Tick what
-  to do and **Run all**: it backs up the coding, flashes + enables SSH, writes the coding back, restarts the
-  head unit and installs the App Store — in that order, through the same guarded actions as the single
-  buttons (backup gate, head-unit mismatch refusal, VIN + CAFD match on restore). It stops at the first
-  problem and lists what is done and what is left. A backup that holds only coding *versions* (no coding
-  data) is never "restored": that step becomes a to-do (code by FA) and the Store waits for it. The
-  **Backups** list on the right holds every backup for every car, with Verify / Dry run / Restore / Open
-  folder. Command line: `full-setup --yes-flash [--arch …] [--no-flash] [--no-restore] [--no-store]` and
-  `list-backups`.
+  to do and **Run all**: it backs up the coding (a real `.ncd`), flashes + enables SSH, and installs the App
+  Store — in that order, through the same guarded actions as the single buttons (backup gate, head-unit
+  mismatch refusal). It stops at the first problem and lists what is done and what is left. Rooting does
+  **not** change coding, so nothing is written back during One-click; the coding step is a safety net that
+  records where the saved `.ncd` is and reminds you to restore it with Autel / E-Sys only if a flash ever
+  wipes the coding. The **Backups** list on the right holds every backup for every car, with Verify / Dry
+  run / Restore / Open folder. Command line: `full-setup --yes-flash [--arch …] [--no-flash] [--no-store]`
+  and `list-backups`.
 - **Root access.** Detect the VIN by broadcast, **back up the coding** over ENET, then **Flash + enable
   SSH** — which forces a backup first (take one now, or confirm a warning that you have one from another
   tool). **Fix blue screen** recovers a unit stuck in programming mode. The card on the right is the
-  experimental **coding restore** — Verify / Dry run / Restore, which can write the captured coding (NCD)
-  back after a flash and read it back to check.
+  **coding restore** — Verify / Dry run / Restore, which runs the verified write sequence back to the car;
+  the write needs the SecurityAccess key this tool can't generate, so without a key provider it stops
+  safely and you restore the saved `.ncd` with Autel / E-Sys.
 - **App Store.** Install the on-car MGU **App Store** (its renderer and internet uplink, each explained),
   and the installer restarts the head unit for you so the Store comes up. Add **RideTube** (and your own
   repo) to it in one click — from there every app installs on the car, from the Store.
@@ -91,25 +94,27 @@ same window in Segoe UI with its native dialogs. Regenerate it with `installer/t
 
 There are two independent coding backups in `coding-backups/`, and you can take either or both:
 
-- **Back up coding** (our NCD backup) — the CAFD coding versions, VIN, IP and faults, and where the unit
-  hands it over, the per-CAFD coding data (NCD) as E-Sys-compatible `.ncd` files. This is *the coding to
-  write back* for the experimental restore card, which stays exactly as it was: write back the NCD it
-  read, gated on a CAFD-versions-and-VIN match, a typed confirmation, with Verify / Dry run (never write)
-  and a read-back check.
+- **Back up coding** — the CAFD coding versions, VIN, IP and faults, and where the unit hands it over, the
+  coding data itself as a real **`.ncd`** (Motorola S-record — byte-for-byte what the head unit holds, the
+  format **E-Sys / BimmerUtility / Autel** restore from). This is *the coding to write back* after a flash.
+  The restore card runs the verified `22`/`2E` protocol, gated on a CAFD-versions-and-VIN match and a typed
+  confirmation, with Verify / Dry run (never write); the actual write needs the SecurityAccess key (a signed
+  token this tool can't generate), so the reliable restore is the saved `.ncd` with Autel / E-Sys.
 - **Read-only backup** (the root tool's preflight) — scans the coding store (DID 0x3000-0x3FFF) and
   identification, reads twice and compares, and writes `coding_MGU.txt` with a `RESTORE.txt` that steers
   restore to **VO / code-by-FA re-coding** in E-Sys or BimmerCode (the dependable path — a whole-blob
   write-back can leave settings resetting, upstream issue #10). It never writes to the car.
 
-**Flashing forces a backup**: *Flash + enable SSH* offers to take the NCD backup now, and if you skip it
+**Flashing forces a backup**: *Flash + enable SSH* offers to take the `.ncd` backup now, and if you skip it
 you must acknowledge a warning that you already have a backup from BimmerCode / E-Sys / Autel. A wrong
 coding write can leave the HMI partly-coded, so keep E-Sys / Autel ready as the fallback.
 
-The **restore** is experimental and safe-by-construction: it only ever writes back the exact NCD it
-read, only to the coding identifiers it read, gates on a CAFD-versions-and-VIN match, requires a typed
-confirmation, and reads every block back to verify. **Verify** and **Dry run** never write. Even so, a
-coding write can leave the HMI partly-coded, so keep BimmerCode / E-Sys / Autel ready as the fallback
-(the `.ncd` files load straight into E-Sys). The flash still refuses until you confirm you have a
+The **restore** is safe-by-construction: it only ever writes back the exact coding DIDs it read, gates on
+a CAFD-versions-and-VIN match, and requires a typed confirmation. **Verify** and **Dry run** never write.
+The over-the-wire protocol (read `22`, write `2E`, the `.ncd` S-record format) is verified; the one step
+this tool can't do is **SecurityAccess** — the `27 02` key is a signed token BMW does not let you compute,
+so without an external key provider the write stops safely and you restore the saved `.ncd` with **Autel /
+E-Sys / BimmerUtility**, which hold that credential. The flash still refuses until you confirm you have a
 backup — from this tool, BimmerCode, E-Sys or Autel.
 
 ## What's in this repository

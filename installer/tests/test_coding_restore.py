@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""The experimental coding backup / verify / restore engine, against the FAKE car (fake_enet.py), which
-models the per-CAFD NCD store:
+"""The coding backup / verify / restore engine, against the FAKE car (fake_enet.py), which models the
+VERIFIED HU_MGU coding protocol (coding DIDs read with 22 30xx and written with 2E 30xx, gated by
+SecurityAccess):
 
     python3 installer/tests/test_coding_restore.py
 
 What it proves (no car, no network):
-  - backup reads the NCD the unit hands over and writes E-Sys-compatible .ncd files + a manifest
-  - verify is read-only and spots a match, a difference and an unreadable block
-  - a dry run writes NOTHING to the car
-  - restore refuses without the confirmation; with it, it writes every block back and read-back verifies
-  - restore is SAFE-BY-CONSTRUCTION: it only ever sends 0x22 / 0x2E / 0x10, only writes to the NCD
-    identifiers it read, and a no-NCD backup writes nothing at all
-  - the gates hold: a car whose CAFD versions or VIN differ is refused; a unit that refuses the write
-    (securityAccessDenied) is reported as FAILED, never as a silent success
-  - WITHOUT a confirmed coding-protocol.json the NCD read is labelled "unverified" and restore REFUSES
-    (so a guessed protocol can never be mistaken for a real, restorable backup); WITH one it round-trips
+  - backup reads the coding DIDs the unit exposes and writes a real SREC .ncd + a manifest
+  - verify is read-only and spots a match, a difference and an unreadable DID
+  - a dry run writes NOTHING to the car and needs no security key
+  - restore REFUSES without a security-access key provider (the 27 02 signed token this tool cannot
+    compute) and writes nothing - the .ncd stays restorable with Autel / E-Sys; WITH a key provider it
+    runs the full verified apply sequence and the coding is back
+  - restore refuses without the confirmation
+  - the gates hold: a car whose CAFD versions or VIN differ is refused before any write; a unit that
+    refuses the write (securityAccessDenied) is reported as FAILED, never as a silent success
 Needs the `cryptography` package (the root tool imports it).
 """
 import os
@@ -38,6 +38,11 @@ import importlib.util
 HAVE_CRYPTO = importlib.util.find_spec('cryptography') is not None
 VIN = 'WBA12345678901234'
 
+# a security-access key provider for tests: the FakeCar accepts any 32-byte key (a real car checks a
+# signed token). This stands in for the external auth path E-Sys / BimmerUtility / Autel hold.
+def KEY(seed):
+    return b'\x00' * 32
+
 
 def quiet(_m):
     pass
@@ -52,126 +57,111 @@ def loopback_discovery():
 
 @unittest.skipUnless(HAVE_CRYPTO, "needs the 'cryptography' package")
 class CodingEngine(unittest.TestCase):
+    ALL_DIDS = ['0x3000', '0x3001', '0x3002', '0x3003', '0x3004', '0x3005']
+
     def setUp(self):
         self.out = tempfile.mkdtemp(prefix='coding-restore-')
         self.addCleanup(shutil.rmtree, self.out, True)
         from mgu7 import discovery
         self._real_discover = discovery.discover
         self.addCleanup(setattr, discovery, 'discover', self._real_discover)
-        # point the protocol loader at a temp file; by default write a CONFIRMED protocol matching the
-        # FakeCar (0xF5A0), so the restore engine's round-trip can be exercised. A test clears it to
-        # prove the unverified default refuses.
-        self.proto_path = os.path.join(self.out, 'coding-protocol.json')
-        self._real_proto = cb.CODING_PROTOCOL_PATH
-        self.addCleanup(setattr, cb, 'CODING_PROTOCOL_PATH', self._real_proto)
-        cb.CODING_PROTOCOL_PATH = self.proto_path
-        self.confirm_protocol()
 
-    def confirm_protocol(self):
-        import json
-        with open(self.proto_path, 'w') as f:
-            json.dump({'block_did_base': '0xF5A0', 'security_access': False, 'verified': True,
-                       'confirmed_on': 'fake_enet test car'}, f)
-
-    def unverified_protocol(self):
-        if os.path.exists(self.proto_path):
-            os.remove(self.proto_path)
-
-    def backup(self, car):
+    def backup(self, _car=None):
         loopback_discovery()
         snap = cb.collect(gateway='127.0.0.1', vin=VIN, log=quiet)
         path = cb.write(snap, self.out, log=quiet)
         return cb.load_backup(path[:-4] + '.json')
 
-    def test_backup_captures_ncd_and_writes_ncd_files(self):
+    def test_backup_captures_coding_and_writes_a_real_ncd(self):
         with FakeCar(vin=VIN):
-            bk = self.backup(None)
+            bk = self.backup()
         self.assertTrue(bk['ncd_captured'])
         self.assertEqual(bk['ncd_protocol'], 'confirmed')
-        self.assertEqual([b['cafd'] for b in bk['ncd_blocks']], ['000000AB', '000000AC'])
+        self.assertEqual(sorted(bk['coding']['dids']), self.ALL_DIDS)
         folder = [n for n in os.listdir(self.out) if n.endswith('.ncd')][0]
         files = os.listdir(os.path.join(self.out, folder))
-        self.assertEqual(len(files), 2)
-        self.assertTrue(all(f.startswith('CAFD_') and f.endswith('.ncd') for f in files))
+        self.assertEqual(len(files), 1)                       # one SREC file for HU_MGU's CAFD
+        self.assertTrue(files[0].startswith('CAFD_') and files[0].endswith('.ncd'))
+        # it parses back to exactly what was read
+        import srec
+        with open(os.path.join(self.out, folder, files[0]), encoding='ascii') as f:
+            parsed = srec.parse_ncd(f.read())
+        self.assertEqual(parsed['did_data'][0x3000], b'\x11\x22\x33')
+        self.assertEqual(len(parsed['did_data']), 6)
 
-    def test_unverified_protocol_backup_is_not_restorable(self):
-        self.unverified_protocol()                     # no confirmed protocol on this PC
+    def test_restore_without_a_key_refuses_and_writes_nothing(self):
+        # the 27 02 key is a signed token this tool cannot generate: restore must stop at SecurityAccess
+        # having written nothing, and point the user at the .ncd + Autel / E-Sys
         with FakeCar(vin=VIN) as car:
-            bk = self.backup(None)
-            self.assertEqual(bk['ncd_protocol'], 'unverified')
-            self.assertTrue(bk['ncd_captured'])        # bytes came back, but they are not trusted
+            bk = self.backup()
             n = len(car.requests)
             with self.assertRaises(cb.CodingError) as e:
-                cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True)
-            self.assertIn('UNVERIFIED', str(e.exception).upper())
-            self.assertNotIn(0x2E, {p[0] for _, p in car.requests[n:]}, 'an unverified backup writes nothing')
-
-    def test_confirmed_backup_whose_protocol_is_now_gone_still_refuses(self):
-        with FakeCar(vin=VIN):
-            bk = self.backup(None)                      # confirmed at backup time
-        self.unverified_protocol()                      # protocol file removed since
-        with FakeCar(vin=VIN) as car:
-            n = len(car.requests)
-            with self.assertRaises(cb.CodingError):
-                cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True)
-            self.assertNotIn(0x2E, {p[0] for _, p in car.requests[n:]})
+                cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True)   # no security_key
+            msg = str(e.exception)
+            self.assertIn('SecurityAccess', msg)
+            self.assertIn('Autel', msg)
+            self.assertNotIn(0x2E, {p[0] for _, p in car.requests[n:]}, 'no key -> no coding write')
 
     def test_verify_spots_match_difference_and_unreadable(self):
         with FakeCar(vin=VIN) as car:
-            bk = self.backup(None)
+            bk = self.backup()
             r = cb.verify(bk, gateway='127.0.0.1', log=quiet)
-            self.assertEqual((r['same'], r['different'], r['unreadable']), (['000000AB', '000000AC'], [], []))
-            car.ncd[0] = b'\x99\x99\x99\x99'          # coding changed on the car
-            del car.ncd[1]                             # and one block now unreadable
+            self.assertEqual((r['same'], r['different'], r['unreadable']), (self.ALL_DIDS, [], []))
+            car.coding_store[0x3000] = b'\x99\x99\x99\x99'     # coding changed on the car
+            del car.coding_store[0x3005]                        # and the last DID now unreadable (a gap)
             r = cb.verify(bk, gateway='127.0.0.1', log=quiet)
-            self.assertEqual(r['different'], ['000000AB'])
-            self.assertEqual(r['unreadable'], ['000000AC'])
+            self.assertEqual(r['different'], ['0x3000'])
+            self.assertEqual(r['same'], ['0x3001', '0x3002', '0x3003', '0x3004'])
+            self.assertEqual(r['unreadable'], ['0x3005'])
 
-    def test_dry_run_writes_nothing(self):
+    def test_dry_run_writes_nothing_and_needs_no_key(self):
         with FakeCar(vin=VIN) as car:
-            bk = self.backup(None)
-            before = dict(car.ncd)
-            n_before = len(car.requests)
-            r = cb.restore(bk, gateway='127.0.0.1', log=quiet, dry_run=True)
-            self.assertEqual(r['written'], ['000000AB', '000000AC'])
-            self.assertEqual(r['verified'], [])
-            self.assertEqual(car.ncd, before)
-            self.assertNotIn(0x2E, {p[0] for _, p in car.requests[n_before:]}, 'a dry run sent no write')
+            bk = self.backup()
+            before = dict(car.coding_store)
+            n = len(car.requests)
+            r = cb.restore(bk, gateway='127.0.0.1', log=quiet, dry_run=True)   # no key, no confirm needed
+            self.assertEqual(r['written'], self.ALL_DIDS)
+            self.assertNotIn('verified', r)
+            self.assertEqual(car.coding_store, before)
+            self.assertNotIn(0x2E, {p[0] for _, p in car.requests[n:]}, 'a dry run sent no write')
 
     def test_restore_refuses_without_confirmation(self):
         with FakeCar(vin=VIN) as car:
-            bk = self.backup(None)
-            car.ncd[0] = b'\xDE\xAD'
+            bk = self.backup()
             n = len(car.requests)
             with self.assertRaises(cb.CodingError):
-                cb.restore(bk, gateway='127.0.0.1', log=quiet)
+                cb.restore(bk, gateway='127.0.0.1', log=quiet, security_key=KEY)   # confirm missing
             self.assertNotIn(0x2E, {p[0] for _, p in car.requests[n:]}, 'a refused restore wrote nothing')
 
-    def test_restore_round_trips_and_verifies(self):
+    def test_restore_with_key_round_trips(self):
         with FakeCar(vin=VIN) as car:
-            bk = self.backup(None)
-            original = dict(car.ncd)
-            car.ncd[0] = b'\x00\x00\x00\x00'           # a flash wiped the coding
-            car.ncd[1] = b'\x00\x00\x00\x00'
-            r = cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True)
-            self.assertEqual(r['verified'], ['000000AB', '000000AC'])
+            bk = self.backup()
+            original = dict(car.coding_store)
+            car.coding_store[0x3000] = b'\x00\x00\x00\x00'      # a flash wiped the coding
+            car.coding_store[0x3001] = b'\x00\x00'
+            r = cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True, security_key=KEY)
+            self.assertEqual(r['written'], self.ALL_DIDS)
             self.assertEqual(r['failed'], [])
-            self.assertEqual(car.ncd, original, 'the coding is back exactly as it was')
+            self.assertEqual(car.coding_store, original, 'the coding is back exactly as it was')
+            self.assertEqual(car.security_ok, 1, 'SecurityAccess ran once before the writes')
+            self.assertEqual(car.short_vin, VIN[-7:].encode('ascii'))   # short-VIN pairing written
 
     def test_restore_is_safe_on_the_wire(self):
         with FakeCar(vin=VIN) as car:
-            bk = self.backup(None)
+            bk = self.backup()
             n = len(car.requests)
-            cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True)
-            services = {p[0] for _, p in car.requests[n:]}
-            self.assertTrue(services <= {0x22, 0x2E, 0x10}, 'restore sends only reads, coding writes and session: %s'
-                            % sorted(hex(s) for s in services))
-            # every write went to an NCD identifier (>= NCD_BASE), never anything else
-            for _dst, p in car.requests[n:]:
+            cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True, security_key=KEY)
+            after = car.requests[n:]
+            services = {p[0] for _, p in after}
+            # the verified apply sequence: reads, session, security access, writes, finalise, reset, clear
+            self.assertTrue(services <= {0x22, 0x10, 0x27, 0x2E, 0x31, 0x11, 0x14},
+                            'restore sent %s' % sorted(hex(s) for s in services))
+            for _dst, p in after:              # every write is a coding DID or the short-VIN pairing
                 if p[0] == 0x2E:
-                    self.assertGreaterEqual(p[1] << 8 | p[2], FakeCar.NCD_BASE)
+                    did = p[1] << 8 | p[2]
+                    self.assertTrue(0x3000 <= did <= 0x3FFF or did == 0x37FE, 'wrote to 0x%04X' % did)
 
-    def test_no_ncd_backup_restores_nothing(self):
+    def test_no_coding_backup_restores_nothing(self):
         with FakeCar(vin=VIN):
             loopback_discovery()
             snap = cb.collect(gateway='127.0.0.1', vin=VIN, log=quiet, read_ncd=False)
@@ -181,105 +171,94 @@ class CodingEngine(unittest.TestCase):
         with FakeCar(vin=VIN) as car:
             n = len(car.requests)
             with self.assertRaises(cb.CodingError):
-                cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True)
+                cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True, security_key=KEY)
             self.assertEqual(car.requests[n:], [], 'nothing captured -> the car is never touched')
 
-    def test_a_unit_that_was_not_handing_over_ncd_still_backs_up(self):
-        # a real unit that does not expose NCD the default way: backup still succeeds as the snapshot
-        with FakeCar(vin=VIN, ncd={}):
+    def test_a_unit_that_exposes_no_coding_still_backs_up(self):
+        with FakeCar(vin=VIN, coding_store={}):
             loopback_discovery()
             snap = cb.collect(gateway='127.0.0.1', vin=VIN, log=quiet)
         self.assertFalse(snap['ncd_captured'])
+        self.assertIsNone(snap['coding'])
         self.assertEqual([c['version'] for c in snap['cafd']], ['000000AB', '000000AC'])
 
     def test_gate_refuses_a_different_unit(self):
         with FakeCar(vin=VIN):
-            bk = self.backup(None)
-        # a car with different CAFD versions
+            bk = self.backup()
         other_svk = [(1, 0x00000001, 1, 2, 3), (6, 0x00003F36, 30, 16, 6), (5, 0x000000FF, 1, 1, 1)]
         with FakeCar(vin=VIN, svk=other_svk) as car:
             n = len(car.requests)
             with self.assertRaises(cb.CodingError) as e:
-                cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True)
+                cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True, security_key=KEY)
             self.assertIn('do not match', str(e.exception))
             self.assertNotIn(0x2E, {p[0] for _, p in car.requests[n:]}, 'a mismatched unit is never written to')
 
     def test_gate_refuses_a_different_vin(self):
         with FakeCar(vin=VIN):
-            bk = self.backup(None)
-        with FakeCar(vin='WBA99999999999999'):
+            bk = self.backup()
+        with FakeCar(vin='WBA99999999999999') as car:
+            n = len(car.requests)
             with self.assertRaises(cb.CodingError) as e:
-                cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True)
+                cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True, security_key=KEY)
             self.assertIn('refusing', str(e.exception).lower())
+            self.assertNotIn(0x2E, {p[0] for _, p in car.requests[n:]})
 
     def test_a_refused_write_is_reported_not_hidden(self):
-        with FakeCar(vin=VIN, coding_write=False):
-            bk = self.backup(None)
-            r = cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True)
-            self.assertEqual(r['verified'], [])
-            self.assertEqual(len(r['failed']), 2)
+        with FakeCar(vin=VIN, coding_write=False) as car:
+            bk = self.backup()
+            r = cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True, security_key=KEY)
+            self.assertEqual(r['written'], [])
+            self.assertEqual(len(r['failed']), 6)
             self.assertTrue(all('NRC 0x33' in f['why'] for f in r['failed']))
-
-    def test_a_write_that_does_not_stick_is_caught_by_read_back(self):
-        # the unit says the write succeeded but the value did not change: read-back verify must catch it
-        with FakeCar(vin=VIN, coding_write='lie') as car:
-            bk = self.backup(None)
-            car.ncd[0] = b'\x00\x00\x00\x00'           # a flash wiped it; the "write" will not put it back
-            car.ncd[1] = b'\x00\x00\x00\x00'
-            r = cb.restore(bk, gateway='127.0.0.1', log=quiet, confirm=True)
-            self.assertEqual(r['verified'], [])
-            self.assertEqual(len(r['failed']), 2)
-            self.assertTrue(all('read-back' in f['why'] for f in r['failed']))
+            self.assertEqual(car.security_ok, 1, 'it did reach SecurityAccess, then the writes were refused')
 
 
 @unittest.skipUnless(HAVE_CRYPTO, "needs the 'cryptography' package")
 class CodingCli(unittest.TestCase):
-    """coding_backup.py restore/verify as a subprocess (the installer runs it this way)."""
+    """coding_backup.py restore/verify as a subprocess (the installer runs it this way). The CLI has no
+    security-key provider, so a real write is always refused there - the backup .ncd is the deliverable."""
 
     def setUp(self):
         self.out = tempfile.mkdtemp(prefix='coding-cli-')
         self.addCleanup(shutil.rmtree, self.out, True)
 
-    def run_cli(self, *args, confirmed=False, **kw):
+    def run_cli(self, *args, **kw):
         env = dict(os.environ, PYTHONPATH=SSHROOT)
-        if confirmed:
-            proto = os.path.join(self.out, 'coding-protocol.json')
-            if not os.path.exists(proto):
-                import json
-                with open(proto, 'w') as f:
-                    json.dump({'block_did_base': '0xF5A0', 'verified': True}, f)
-            env['BIMMHACKS_CODING_PROTOCOL'] = proto
         return subprocess.run([sys.executable, os.path.join(REPO, 'installer', 'coding_backup.py')] + list(args),
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
                               timeout=90, env=env, **kw)
 
-    def test_unverified_restore_is_refused(self):
-        # no confirmed protocol on this PC: the restore refuses, exit 2, nothing written
+    def _backup_path(self):
+        return os.path.join(self.out, [n for n in os.listdir(self.out)
+                                       if n.startswith('coding-backup-') and n.endswith('.json')][0])
+
+    def test_backup_then_restore_without_key_is_refused(self):
         from mgu7 import discovery
         real = discovery.discover
         self.addCleanup(setattr, discovery, 'discover', real)
         with FakeCar(vin=VIN):
             r = self.run_cli('backup', '--out', self.out, '--gateway', '127.0.0.1', '--vin', VIN)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            path = os.path.join(self.out, [n for n in os.listdir(self.out) if n.startswith('coding-backup-') and n.endswith('.json')][0])
+            path = self._backup_path()
+            # restore with the confirmation but no key provider (the CLI has none): exit 2, points to Autel
             r = self.run_cli('restore', '--backup', path, '--gateway', '127.0.0.1', '--confirm-restore')
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-            self.assertIn('UNVERIFIED', (r.stdout + r.stderr).upper())
+            self.assertIn('Autel', r.stdout + r.stderr)
 
-    def test_confirmed_restore_still_needs_confirm_and_dry_run_writes_nothing(self):
+    def test_restore_needs_confirm_and_dry_run_writes_nothing(self):
         from mgu7 import discovery
         real = discovery.discover
         self.addCleanup(setattr, discovery, 'discover', real)
         with FakeCar(vin=VIN):
-            r = self.run_cli('backup', '--out', self.out, '--gateway', '127.0.0.1', '--vin', VIN, confirmed=True)
+            r = self.run_cli('backup', '--out', self.out, '--gateway', '127.0.0.1', '--vin', VIN)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            path = os.path.join(self.out, [n for n in os.listdir(self.out) if n.startswith('coding-backup-') and n.endswith('.json')][0])
-            # confirmed protocol, but no --confirm-restore: exit 2, 'without confirmation'
-            r = self.run_cli('restore', '--backup', path, '--gateway', '127.0.0.1', confirmed=True)
+            path = self._backup_path()
+            # no --confirm-restore: exit 2, 'without confirmation'
+            r = self.run_cli('restore', '--backup', path, '--gateway', '127.0.0.1')
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-            self.assertIn('without confirmation', (r.stdout + r.stderr))
-            # dry run: exit 0, writes nothing
-            r = self.run_cli('restore', '--backup', path, '--gateway', '127.0.0.1', '--dry-run', confirmed=True)
+            self.assertIn('without confirmation', r.stdout + r.stderr)
+            # dry run: exit 0, writes nothing (needs no key)
+            r = self.run_cli('restore', '--backup', path, '--gateway', '127.0.0.1', '--dry-run')
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('nothing was written', r.stdout)
 

@@ -367,7 +367,9 @@ class ReadOnlyActions(unittest.TestCase):
             self.assertEqual(st, 202, r)
             s = box.wait()
             self.assertTrue(s['last']['ok'], s['last'])
-            self.assertTrue(car.services() <= {0x22, 0x19})
+            # reading coding enters the extended session (10 03, which writes nothing) then reads with 0x22;
+            # faults come from 0x19. Nothing that writes or reprograms.
+            self.assertTrue(car.services() <= {0x22, 0x19, 0x10}, sorted(hex(s) for s in car.services()))
             names = s['snapshots']
             self.assertEqual(len(names), 2, names)
             self.assertTrue(any(n.endswith('.json') for n in names) and any(n.endswith('.txt') for n in names))
