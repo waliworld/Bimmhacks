@@ -8,7 +8,8 @@ and writes a custom_pids.json for Bimmhacks Tuner so you can log the same identi
     python3 installer/pid_capture.py <capture.pcap | capture.pcapng | session.log> [--out <folder>]
 
 Input:
-  - a Wireshark / tcpdump capture (.pcap or .pcapng) of the ENET link (HSFZ on TCP port 6801)
+  - a Wireshark / tcpdump capture (.pcap or .pcapng) of the ENET link: HSFZ on TCP port 6801, or
+    DoIP (ISO 13400) on TCP port 13400 (newer tools / iDrive 8, e.g. an Autel DoIP session)
   - or a session log of the bundled root tool (its TX / RX frame lines)
 
 Output (next to the capture, or in --out):
@@ -36,6 +37,7 @@ import sys
 from collections import OrderedDict, defaultdict, deque
 
 HSFZ_PORT = 6801
+DOIP_PORT = 13400                  # ISO 13400 Diagnostics over IP (newer tools / iDrive 8; e.g. Autel DoIP)
 TYPE_DIAG = 1
 MAX_SKELETON = 24          # custom.js MAX
 RAW_LEN_MAX = 16           # custom.js hex len limit
@@ -222,14 +224,52 @@ def hsfz_frames(stream, marks, src_key):
     return out
 
 
+def doip_frames(stream, marks, src_key):
+    """UDS carried in ISO 13400 (DoIP) diagnostic messages. Each DoIP message is an 8-byte header
+    (version, ~version, u16 payload-type, u32 length) then the payload; payload type 0x8001 is a
+    diagnostic message: source address (2), target address (2), then the UDS bytes. Acks (0x8002/0x8003)
+    and routing-activation (0x0005/6) carry no UDS and are skipped. Resyncs on the version/~version pair."""
+    offs = [m[0] for m in marks]
+    ts_at = lambda off: marks[max(0, bisect.bisect_right(offs, off) - 1)][1] if marks else 0
+
+    def plausible(at):
+        if at + 8 > len(stream):
+            return False
+        ver, inv = stream[at], stream[at + 1]
+        if ver not in (0x01, 0x02, 0x03) or inv != (0xFF ^ ver):
+            return False
+        n = struct.unpack('>I', stream[at + 4:at + 8])[0]
+        return n <= 0xFFFFFF and at + 8 + n <= len(stream)
+
+    pos, out = 0, []
+    while pos + 8 <= len(stream):
+        if not plausible(pos):
+            pos += 1                                              # resync on the next valid header
+            continue
+        ptype, n = struct.unpack('>H', stream[pos + 2:pos + 4])[0], struct.unpack('>I', stream[pos + 4:pos + 8])[0]
+        end = pos + 8 + n
+        if end < len(stream) and not plausible(end) and n > 0:
+            pos += 1
+            continue
+        if ptype == 0x8001 and n >= 5:                           # diagnostic message: SA(2) TA(2) + UDS
+            sa, ta = struct.unpack('>HH', stream[pos + 8:pos + 12])
+            uds = stream[pos + 12:end]
+            if uds:
+                out.append(Frame(ts_at(pos), sa, ta, uds, src_key))
+        pos = end
+    return out
+
+
 def frames_from_capture(path):
     linktype, packets = read_capture(path)
     segs = tcp_segments(linktype, packets)
     frames = []
     for key, (stream, marks) in reassemble(segs).items():
-        if HSFZ_PORT not in (key[1], key[3]):
-            continue
-        frames += hsfz_frames(stream, marks, key)
+        ports = (key[1], key[3])
+        if HSFZ_PORT in ports:
+            frames += hsfz_frames(stream, marks, key)
+        elif DOIP_PORT in ports:
+            frames += doip_frames(stream, marks, key)
     frames.sort(key=lambda f: f.ts)
     return frames
 
@@ -396,7 +436,7 @@ def main(argv=None):
         print('ERROR: ' + str(e), file=sys.stderr)
         return 1
     if not frames:
-        print('ERROR: no HSFZ diagnostic frames found (is this a capture of the ENET link, TCP port 6801?)', file=sys.stderr)
+        print('ERROR: no diagnostic frames found (is this a capture of the ENET link - HSFZ TCP 6801 or DoIP TCP 13400?)', file=sys.stderr)
         return 1
     report = analyze(frames)
     out_dir = a.out or os.path.dirname(os.path.abspath(a.capture))

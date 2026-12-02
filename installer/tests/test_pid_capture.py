@@ -193,5 +193,52 @@ class Analysis(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(d)), ['x.pcap'], 'nothing written for a bad input')
 
 
+def doip_msg(sa, ta, payload):
+    """One ISO 13400 diagnostic message (payload type 0x8001): version 0x02 / ~0x02, SA, TA, then UDS."""
+    body = struct.pack('>HH', sa, ta) + bytes(payload)
+    return bytes([0x02, 0xFD]) + struct.pack('>HI', 0x8001, len(body)) + body
+
+
+class Doip(unittest.TestCase):
+    """A DoIP (TCP 13400) capture - e.g. an Autel coding session - is parsed the same as HSFZ."""
+
+    MGU, TOOL = 0x0040, 0x0E80           # DoIP logical addresses (the exact values do not matter here)
+
+    def pcap(self):
+        pkts, t, tseq, cseq = [], 1.0, 1000, 5000
+        def tx(uds):
+            nonlocal tseq, t
+            d = doip_msg(self.TOOL, self.MGU, uds)
+            pkts.append((t, packet(TESTER_IP, CAR_IP, TPORT, pc.DOIP_PORT, tseq, d))); tseq += len(d); t += 0.01
+        def rx(uds):
+            nonlocal cseq, t
+            d = doip_msg(self.MGU, self.TOOL, uds)
+            pkts.append((t, packet(CAR_IP, TESTER_IP, pc.DOIP_PORT, TPORT, cseq, d))); cseq += len(d); t += 0.01
+        tx([0x10, 0x03]); rx([0x50, 0x03, 0x00, 0x32, 0x01, 0xF4])         # extended session
+        tx([0x22, 0xF5, 0xA0]); rx([0x62, 0xF5, 0xA0, 0x11, 0x22, 0x33])    # coding READ of block 0
+        tx([0x2E, 0xF5, 0xA0, 0x11, 0x22, 0x33]); rx([0x6E, 0xF5, 0xA0])    # coding WRITE of block 0
+        out = struct.pack('<IHHiIII', 0xa1b2c3d4, 2, 4, 0, 0, 65535, 1)
+        for ts, pkt in pkts:
+            out += struct.pack('<IIII', int(ts), int((ts % 1) * 1e6), len(pkt), len(pkt)) + pkt
+        return out
+
+    def test_doip_coding_read_and_write_are_parsed(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
+        p = os.path.join(d, 'autel-doip.pcap')
+        with open(p, 'wb') as f:
+            f.write(self.pcap())
+        frames = pc.frames_from_capture(p)
+        self.assertTrue(frames, 'DoIP diagnostic frames were parsed')
+        r = pc.analyze(frames)
+        unit = '0x%02X' % self.MGU
+        self.assertIn(unit, r['units'], 'coding traffic is grouped under the MGU DoIP address')
+        reads = {e['id']: e for e in r['units'][unit]['reads']}
+        self.assertIn('F5A0', reads)                       # the coding block read
+        self.assertEqual(reads['F5A0']['sample'], '112233')
+        writes = {e['request'][:2] for e in r['units'][unit]['other']}
+        self.assertIn('2E', writes)                        # the coding block WRITE is captured too
+        self.assertTrue(any('WriteDataByIdentifier 2EF5A0' in x for x in r['did_more_than_read']))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
