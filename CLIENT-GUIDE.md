@@ -150,6 +150,11 @@ the saved `.ncd` with **Autel / E-Sys / BimmerUtility** (or code **HU_MGU by FA*
 > ```
 > The command (or HTTP service) receives the seed hex and returns the full `27 02` payload (the `00 00 00 20`
 > prefix + 128 signature bytes) as hex or base64. The file is gitignored; it is never committed or shipped.
+>
+> **Setup:** copy `installer/mgu-coding-signer.sample.json` to `installer/mgu-coding-signer.json`, point it
+> at `installer/signer/mgu-sign`, and wire your real signer into that stub's `sign()`. Full steps and the
+> contract are in **`installer/signer/README.md`**. The stub ships with a placeholder that a real car safely
+> rejects until you wire your credential in — so you can test the whole pipeline first.
 
 ## App Store
 

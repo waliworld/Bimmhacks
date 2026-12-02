@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""mgu-sign - reference LOCAL command signer for HU_MGU coding writes (SecurityAccess 27 02).
+
+This is a STUB you wire your own signing credential into. It is NOT a BMW credential and contains no
+secret. The installer calls it with the 8-byte SecurityAccess seed (as lowercase hex) and expects the
+full `27 02` payload printed to stdout as hex: the `00 00 00 20` prefix + 128 signature bytes (132 bytes).
+
+    mgu-sign <seed_hex>            # e.g. mgu-sign 2736b0c6c11a554f
+    -> 00000020<128 bytes as hex>  # on stdout, exit 0
+
+Point the installer at it in installer/mgu-coding-signer.json (git-ignored, never shipped):
+
+    { "type": "command", "command": ["/abs/path/to/installer/signer/mgu-sign", "{seed_hex}"],
+      "encoding": "hex", "timeout": 30 }
+
+WHAT YOU DO: replace the body of sign() below with your real signer - the thing on the coding laptop
+that already produces the 27 02 response offline (an HSM call, a vendored signing tool, a local service,
+whatever holds the private credential). Until you do, this stub prints a well-formed PLACEHOLDER payload
+and warns loudly on stderr: a real car REJECTS it at 27 02 with a negative response (nothing is written,
+nothing is harmed), but it lets you prove the whole backup -> flash -> restore pipeline end to end against
+the fake car in the tests. Once sign() returns a real signature the warning goes away.
+
+The credential stays here with the signer, on the operator's machine - it never goes into the installer,
+the repo, or the shipped package. That is the whole point of delegating: a coding write can only be
+authorised through a signer you run.
+"""
+import binascii
+import hashlib
+import sys
+
+PREFIX = bytes.fromhex('00000020')   # the fixed 4-byte length prefix HU_MGU expects before the signature
+SIG_LEN = 128                        # 128 signature bytes follow it -> 132-byte payload total
+
+
+def sign(seed):
+    """seed: bytes (8 bytes). Return the FULL 27 02 payload: PREFIX + 128 signature bytes (132 bytes).
+
+    TODO(you): call your real signer here and return its output. For example, a local signing binary:
+
+        import subprocess
+        out = subprocess.run(['/opt/mgu-signer/sign', binascii.hexlify(seed).decode()],
+                             stdout=subprocess.PIPE, check=True)
+        return bytes.fromhex(out.stdout.decode().strip())    # must be PREFIX + 128 bytes
+
+    or an in-process call to whatever holds your private credential. It must return exactly 132 bytes
+    beginning with 00 00 00 20. Do NOT commit the credential; keep it on this machine with this signer.
+    """
+    raise NotImplementedError
+
+
+def _placeholder(seed):
+    """A well-formed but INVALID payload, deterministic from the seed. A real car rejects it at 27 02;
+    the fake car in the tests accepts any value, so this exercises the full pipeline. Not a signature."""
+    body = (hashlib.sha256(seed).digest() * 4)[:SIG_LEN]
+    return PREFIX + body
+
+
+def main(argv):
+    if len(argv) != 2 or argv[1] in ('-h', '--help'):
+        sys.stderr.write('usage: mgu-sign <seed_hex>   (8-byte SecurityAccess seed as hex)\n')
+        return 2
+    try:
+        seed = binascii.unhexlify(argv[1].strip())
+    except (binascii.Error, ValueError) as e:
+        sys.stderr.write('mgu-sign: bad seed hex: %s\n' % e)
+        return 2
+    try:
+        payload = sign(seed)
+    except NotImplementedError:
+        sys.stderr.write(
+            'mgu-sign: PLACEHOLDER signature - sign() is not wired to a real credential yet, so a real '
+            'car will REJECT this at 27 02 (safe: nothing is written). Edit installer/signer/mgu-sign '
+            'sign() to return a real signature. This is fine for the fake-car tests only.\n')
+        payload = _placeholder(seed)
+    payload = bytes(payload)
+    if len(payload) != len(PREFIX) + SIG_LEN or not payload.startswith(PREFIX):
+        sys.stderr.write('mgu-sign: sign() must return %d bytes starting 00 00 00 20 (got %d bytes)\n'
+                         % (len(PREFIX) + SIG_LEN, len(payload)))
+        return 1
+    sys.stdout.write(binascii.hexlify(payload).decode() + '\n')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

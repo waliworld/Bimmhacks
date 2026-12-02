@@ -1,0 +1,7 @@
+{
+  "_comment": "SAMPLE ONLY. Copy to installer/mgu-coding-signer.json (git-ignored, never shipped) and set the absolute path to your signer. This file holds NO credential - the credential lives with the signer. See installer/signer/README.md.",
+  "type": "command",
+  "command": ["/absolute/path/to/installer/signer/mgu-sign", "{seed_hex}"],
+  "encoding": "hex",
+  "timeout": 30
+}

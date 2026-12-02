@@ -124,5 +124,46 @@ class SignerSlot(unittest.TestCase):
             self.assertEqual(sent[2:].hex(), expected_payload(FakeCar.SEED.hex()))
 
 
+class ShippedStub(unittest.TestCase):
+    """The reference local-command signer installer/signer/mgu-sign (shipped, holds no credential)."""
+
+    STUB = os.path.join(REPO, 'installer', 'signer', 'mgu-sign')
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix='stubsigner-')
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.conf = os.path.join(self.d, 'mgu-coding-signer.json')
+        self._env = os.environ.get('BIMMHACKS_CODING_SIGNER')
+        os.environ['BIMMHACKS_CODING_SIGNER'] = self.conf
+        self.addCleanup(lambda: (os.environ.__setitem__('BIMMHACKS_CODING_SIGNER', self._env)
+                                 if self._env is not None
+                                 else os.environ.pop('BIMMHACKS_CODING_SIGNER', None)))
+
+    def test_stub_prints_a_well_formed_132_byte_payload(self):
+        import subprocess
+        r = subprocess.run([sys.executable, self.STUB, '2736b0c6c11a554f'],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        payload = binascii.unhexlify(r.stdout.strip())
+        self.assertEqual(len(payload), 132)                 # 00 00 00 20 + 128 signature bytes
+        self.assertTrue(payload.startswith(b'\x00\x00\x00\x20'))
+        self.assertIn('PLACEHOLDER', r.stderr)              # loud until a real credential is wired in
+
+    def test_stub_rejects_a_bad_seed(self):
+        import subprocess
+        r = subprocess.run([sys.executable, self.STUB, 'nothex'],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_installer_drives_the_stub_through_the_config(self):
+        with open(self.conf, 'w') as f:
+            json.dump({'type': 'command',
+                       'command': [sys.executable, self.STUB, '{seed_hex}'], 'encoding': 'hex'}, f)
+        self.assertTrue(sg.is_available())
+        out = sg.sign_seed(b'\x27\x36\xb0\xc6\xc1\x1a\x55\x4f')
+        self.assertEqual(len(out), 132)
+        self.assertTrue(out.startswith(b'\x00\x00\x00\x20'))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
