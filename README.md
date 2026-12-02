@@ -125,6 +125,12 @@ that signer and is never committed or shipped. With a signer configured restore 
 until then the write stops safely and you restore the `.ncd` with Autel / E-Sys. The flash still refuses
 until you confirm you have a backup — from this tool, BimmerCode, E-Sys or Autel.
 
+For a **full handoff**, you can instead point the installer at your own coding tool
+(`installer/mgu-coding-tool.json`): one-click auto-invokes it to do the whole backup and/or restore and
+waits. One-click chooses per car with a cascade — **external tool → coding signer → saved `.ncd` + Autel** —
+so you can code some cars with a signer and hand others entirely to your tool, same one click. See
+`installer/signer/README.md` (signer) and `installer/external/README.md` (external tool).
+
 ## What's in this repository
 
 | Path | What |

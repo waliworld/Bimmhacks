@@ -48,11 +48,11 @@ SKIP_PATHS = {# tests and their fake car are for developers, not clients
               # client-specific keys or logs
               'tools/idrive7-8-ssh-root/data/enrollments', 'tools/idrive7-8-ssh-root/data/logs'}
 SKIP_EXT = ('.mgu', '.tgz', '.pyc', '.log')
-# never ship a client's generated SSH key, nor a configured coding signer (it points at a credential),
-# whatever folder it is in - only the .sample.json ships
+# never ship a client's generated SSH key, nor a configured coding signer / external tool (each points at
+# a credential), whatever folder it is in - only the .sample.json files ship
 SKIP_NAMES = {'id_rsa', 'id_rsa.pub', 'id_rsa.ppk', 'id_rsa.pkcs1.pem', 'id_rsa.pkcs8.pem',
-              'mgu-coding-signer.json', 'mgu-coding-key.json'}
-EXECUTABLE = ('.sh', '.command', 'mgu-renderd', 'mgu-sign')
+              'mgu-coding-signer.json', 'mgu-coding-key.json', 'mgu-coding-tool.json'}
+EXECUTABLE = ('.sh', '.command', 'mgu-renderd', 'mgu-sign', 'mgu-code-tool')
 
 
 def version():

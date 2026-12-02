@@ -1,0 +1,13 @@
+{
+  "_comment": "SAMPLE ONLY. Copy to installer/mgu-coding-tool.json (git-ignored, never shipped) and set absolute paths to your coding tool. Configure only the handoff you want: delete 'backup' to keep the keyless 0x22 backup, delete 'restore' to fall back to the coding signer. This file holds NO credential - it lives in your tool. See installer/external/README.md.",
+  "type": "command",
+  "backup": {
+    "command": ["/absolute/path/to/installer/external/mgu-code-tool", "backup", "--vin", "{vin}", "--ip", "{ip}", "--out", "{ncd_out}"],
+    "timeout": 300
+  },
+  "restore": {
+    "command": ["/absolute/path/to/installer/external/mgu-code-tool", "restore", "--vin", "{vin}", "--ip", "{ip}", "--in", "{ncd_in}"],
+    "success_regex": "RESTORE OK",
+    "timeout": 300
+  }
+}

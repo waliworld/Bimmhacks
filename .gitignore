@@ -22,8 +22,10 @@ __pycache__/
 !tools/idrive7-8-ssh-root/data/assets/
 !tools/idrive7-8-ssh-root/data/assets/*
 
-# HU_MGU coding SecurityAccess credential - never commit
+# HU_MGU coding SecurityAccess credential / external-tool config - never commit (points at a credential)
 installer/mgu-coding-signer.json
 installer/mgu-coding-key.json
+installer/mgu-coding-tool.json
 mgu-coding-signer.json
 mgu-coding-key.json
+mgu-coding-tool.json

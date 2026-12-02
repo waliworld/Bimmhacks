@@ -34,7 +34,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.29.0'
+VERSION = '1.30.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -637,6 +637,87 @@ def coding_signer_configured():
         return bool(sg.is_available())
     except Exception:
         return False
+
+
+def coding_tool_available(op):
+    """True if an external coding tool is configured for `op` ('backup' or 'restore') - the full handoff
+    (installer/coding_external.py), where the operator's own tool does the backup/write and one-click just
+    orchestrates. Checked before the signer in the restore cascade: external tool -> signer -> saved .ncd."""
+    try:
+        import coding_external as ce
+        return bool(ce.is_available(op))
+    except Exception:
+        return False
+
+
+def coding_mode():
+    """One short word for how coding WRITES happen on this machine, for the UI/CLI:
+    'external' (an external tool restores), 'signer' (we write, a signer unlocks), or 'manual' (saved .ncd)."""
+    if coding_tool_available('restore'):
+        return 'external'
+    if coding_signer_configured():
+        return 'signer'
+    return 'manual'
+
+
+def coding_write_ready():
+    """True if a coding WRITE can run from here with no Autel (an external tool or a signer is configured)."""
+    return coding_mode() != 'manual'
+
+
+def restore_button_label(short=False):
+    """Label for a restore button, reflecting how the write will happen on this machine."""
+    m = coding_mode()
+    if m == 'external':
+        return 'Restore coding (external tool)' if not short else 'Restore (external tool)'
+    if m == 'signer':
+        return 'Restore coding (signer)' if not short else 'Restore (signer)'
+    return 'Restore coding (needs signer)' if not short else 'Restore (needs signer)'
+
+
+def _backup_ncd_state(backup_json):
+    """(ncd_captured, protocol) for a backup .json, or (False, None). protocol 'confirmed' = our verified
+    0x22 read (restorable by the signer); 'external' = an external tool's .ncd (restorable by that tool)."""
+    try:
+        with open(backup_json, encoding='utf-8') as f:
+            o = json.load(f)
+        return bool(o.get('ncd_captured')), o.get('ncd_protocol')
+    except (OSError, ValueError, TypeError):
+        return False, None
+
+
+def do_restore_coding_external(log, backup_json, ncd_path, vin=None, ip=None, gateway='auto'):
+    """Hand the whole restore to the operator's external coding tool (it writes the saved .ncd back).
+    Raises InstallerError on failure. ncd_path is the backup's .ncd folder (or file)."""
+    import coding_external as ce
+    try:
+        ce.restore(ncd_path, vin=vin, ip=ip, gateway=gateway, backup_json=backup_json, log=log)
+    except ce.CodingToolError as e:
+        raise InstallerError('The external coding tool did not restore the coding: %s\nFinish it with that '
+                             'tool or Autel / E-Sys from the saved .ncd before relying on the car.' % e)
+
+
+def do_backup_coding_external(log, backup_json, vin=None, ip=None, gateway='auto'):
+    """Fallback when the keyless 0x22 read got versions-only: have the external tool capture the real .ncd
+    into the backup's .ncd folder and mark the record. -> the .ncd path. Raises InstallerError on failure."""
+    import coding_external as ce
+    ncd_dir = backup_json[:-5] + '.ncd'
+    os.makedirs(ncd_dir, exist_ok=True)
+    ncd_out = os.path.join(ncd_dir, 'coding-external-%s.ncd' % (vin or 'UNKNOWN'))
+    try:
+        ce.backup(vin=vin, ip=ip, ncd_out=ncd_out, gateway=gateway, log=log)
+    except ce.CodingToolError as e:
+        raise InstallerError('The external coding tool could not back up the coding: %s' % e)
+    try:
+        with open(backup_json, encoding='utf-8') as f:
+            o = json.load(f)
+        o['ncd_captured'] = True
+        o['ncd_protocol'] = 'external'
+        with open(backup_json, 'w', encoding='utf-8') as f:
+            json.dump(o, f, indent=2)
+    except (OSError, ValueError) as e:
+        raise InstallerError('The external tool wrote the .ncd but the backup record could not be updated: %s' % e)
+    return ncd_out
 
 
 def do_restore_coding(log, backup_json, ip=None, gateway='auto', arch='id7', dry_run=False, confirm=False):
@@ -1442,7 +1523,7 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
     if 'flash' in steps and not arch:
         raise InstallerError('Pick the head unit first: click "Identify car", or choose id7 / id8-bdc3 / id8-bcp.')
     results = [(k, 'not run', '') for k in ONE_CLICK_STEPS]
-    state = {'backup_json': None, 'ncd': False, 'key': None, 'ip': None}
+    state = {'backup_json': None, 'ncd': False, 'protocol': None, 'key': None, 'ip': None}
 
     def mark(k, st, note=''):
         results[ONE_CLICK_STEPS.index(k)] = (k, st, note)
@@ -1475,13 +1556,21 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
         bj = (txt[:-4] + '.json') if txt and txt.endswith('.txt') else latest_coding_backup(vin=vin)
         state['backup_json'] = bj if bj and os.path.isfile(bj) else None
         if state['backup_json']:
-            try:
-                with open(state['backup_json'], encoding='utf-8') as f:
-                    bj_obj = json.load(f)
-                    state['ncd'] = bool(bj_obj.get('ncd_captured')) and bj_obj.get('ncd_protocol') == 'confirmed'
-            except (OSError, ValueError):
-                state['ncd'] = False
-        mark('backup', 'done', ('coding data captured' if state['ncd'] else 'versions only - no coding data')
+            cap, proto = _backup_ncd_state(state['backup_json'])
+            state['ncd'] = cap and proto == 'confirmed'
+            state['protocol'] = proto if cap else None
+            # fallback: the keyless 0x22 read got versions-only, but the operator's external tool can
+            # capture the real .ncd - use it so the coding is still restorable (by that tool)
+            if not state['ncd'] and coding_tool_available('backup'):
+                log('Coding was not handed over to the keyless read - asking the external coding tool for it ...')
+                try:
+                    do_backup_coding_external(log, state['backup_json'], vin=vin, ip=state.get('ip'), gateway=gateway)
+                    state['protocol'] = 'external'
+                except InstallerError as e:
+                    log('The external coding tool could not capture it either: %s' % str(e).split('\n')[0])
+        captured = state['ncd'] or state.get('protocol') == 'external'
+        mark('backup', 'done', ('coding data captured' + (' (external tool)' if state.get('protocol') == 'external'
+             else '') if captured else 'versions only - no coding data')
              + (' (%s)' % os.path.basename(state['backup_json']) if state['backup_json'] else ''))
 
     if 'flash' in steps:
@@ -1498,30 +1587,33 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
         log('')
         log('== 3/4  Restore coding')
         bj = state['backup_json'] or latest_coding_backup(vin=vin)
-        ncd = state['ncd']
-        if bj and not state['backup_json']:
+        cap, proto = _backup_ncd_state(bj) if bj else (False, None)
+        ncd_confirmed = cap and proto == 'confirmed'     # our verified read -> the signer can write it
+        ncd_any = cap and proto in ('confirmed', 'external')
+        ncd_dir = (bj[:-5] + '.ncd') if bj else None
+        if bj and ncd_any and coding_tool_available('restore'):
+            # FULL HANDOFF: the operator's external tool writes the coding back; one-click just waits
             try:
-                with open(bj, encoding='utf-8') as f:
-                    bj2 = json.load(f)
-                    ncd = bool(bj2.get('ncd_captured')) and bj2.get('ncd_protocol') == 'confirmed'
-            except (OSError, ValueError):
-                ncd = False
-        if bj and ncd and coding_signer_configured():
-            # a coding signer is configured -> write the coding back for real, no Autel
+                do_restore_coding_external(log, bj, ncd_dir, vin=vin, ip=state['ip'], gateway=gateway)
+            except InstallerError as e:
+                stop('restore', e)
+            mark('restore', 'done', os.path.basename(bj) + ' (external tool)')
+        elif bj and ncd_confirmed and coding_signer_configured():
+            # a coding signer is configured -> we write the coding back for real (0x2E), no Autel
             try:
                 do_restore_coding(log, bj, gateway=gateway, arch=arch or 'id7', confirm=True)
             except InstallerError as e:
                 stop('restore', e)
-            mark('restore', 'done', os.path.basename(bj))
-        elif bj and ncd:
-            ncd_dir = bj[:-5] + '.ncd'
-            mark('restore', 'manual', 'coding saved as a real .ncd (%s) - configure the coding signer to write it '
-                 'from here, or restore with Autel / E-Sys' % os.path.basename(ncd_dir))
+            mark('restore', 'done', os.path.basename(bj) + ' (signer)')
+        elif bj and ncd_any:
+            mark('restore', 'manual', 'coding saved as a real .ncd (%s) - configure a coding signer or external '
+                 'tool to write it from here, or restore with Autel / E-Sys' % os.path.basename(ncd_dir))
             log('Your coding is saved as a real .ncd here:')
             log('  ' + ncd_dir)
-            log('No coding signer is configured, so it is not written back automatically. Restore that .ncd with')
-            log('Autel / E-Sys / BimmerUtility, or point installer/mgu-coding-signer.json at your signing service')
-            log('and re-run - then One-click writes the coding back itself.')
+            log('It is not written back automatically: no external coding tool and no coding signer is')
+            log('configured. Restore that .ncd with Autel / E-Sys / BimmerUtility, or set up a signer')
+            log('(installer/mgu-coding-signer.json) or external tool (installer/mgu-coding-tool.json) and')
+            log('re-run - then One-click writes the coding back itself.')
         else:
             mark('restore', 'manual', 'no coding data captured - code HU_MGU by FA in E-Sys / BimmerCode if needed')
             log('No coding data was captured. If the coding needs restoring, code HU_MGU by FA (vehicle order)')
@@ -1962,7 +2054,7 @@ def run_gui():
     button(bb2, 'Refresh', refresh_backups)
     button(bb2, 'Open folder', lambda: (os.makedirs(CODING_BACKUP_DIR, exist_ok=True), _open_path(CODING_BACKUP_DIR)))
     bb3 = row(b0, pady=(0, 12))
-    button(bb3, 'Restore (needs signer)', lambda: on_bk('restore'), style='Danger.TButton')
+    button(bb3, restore_button_label(short=True), lambda: on_bk('restore'), style='Danger.TButton')
 
     # ======================================================= 1. Root access (+ coding backup / restore)
     p1 = section('Root access')
@@ -2105,10 +2197,10 @@ def run_gui():
     para(c1b, 'A flash wipes the head unit\'s coding. "Back up coding" saves a real .ncd - the actual coding '
               'bytes, in the Motorola S-record format E-Sys / BimmerUtility / Autel read - plus the CAFD versions '
               '+ VIN. "Restore" writes that coding back over the verified protocol, gated on a CAFD + VIN match.', wrap=320)
-    notice(c1b, 'A coding WRITE needs a coding signer configured (installer/mgu-coding-signer.json). SecurityAccess '
-                'is a signature over the seed, so the write is delegated to your signer - the tool holds no '
-                'credential. Without a signer, Restore stops safely (writing nothing) and you restore the .ncd with '
-                'Autel / E-Sys. "Verify" and "Dry run" never write.', wrap=300)
+    notice(c1b, 'A coding WRITE goes through your coding signer (installer/mgu-coding-signer.json) or, for a full '
+                'handoff, your external coding tool (installer/mgu-coding-tool.json) - the installer holds no '
+                'credential. With neither configured, Restore stops safely (writing nothing) and you restore the '
+                '.ncd with Autel / E-Sys. "Verify" and "Dry run" never write.', wrap=300)
     bf = row(c1b, pady=(6, 2))
     ttk.Label(bf, text='Backup', style='Muted.TLabel').pack(side='left', padx=(4, 8))
     button(bf, 'Browse', lambda: _pick_backup(), side='right')
@@ -2147,7 +2239,7 @@ def run_gui():
     button(vr, 'Verify coding', on_verify)
     button(vr, 'Dry run', lambda: on_restore(True))
     vr2 = row(c1b, pady=(0, 12))
-    button(vr2, 'Restore coding (needs signer)', lambda: on_restore(False), style='Danger.TButton')
+    button(vr2, restore_button_label(short=False), lambda: on_restore(False), style='Danger.TButton')
 
     # ======================================================= 2. App Store
     p2 = section('App Store')

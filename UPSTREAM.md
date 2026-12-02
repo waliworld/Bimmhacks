@@ -140,6 +140,15 @@ This project bundles three upstream repositories, each copied unchanged except w
   `test_coding_signer.py` (the signer slot: no-signer/unavailable, a command signer used, end-to-end restore
   delegating to the signer), `test_coding_restore.py` (round-trip with a test signer, the gates, a no-signer
   write writes nothing) and `test_coding_backup.py` (the `.ncd` parses back to the DIDs read).
+- `installer/coding_external.py` is the **full handoff**: instead of the signer-plus-`0x2E` write, the
+  operator's own coding tool (Autel / E-Sys / a vendored CLI / a service) does the whole backup and/or
+  restore, and one-click auto-invokes it (a `command` subprocess or an `http` call) and waits. Configured
+  in `installer/mgu-coding-tool.json` (gitignored); the reference stub is `installer/external/mgu-code-tool`.
+  One-click chooses per car with a cascade — **external tool → coding signer → saved `.ncd` + Autel** for
+  the restore, and the external tool is a fallback for backup when the keyless `0x22` read gets
+  versions-only. No credential lives in the installer either way. Tests: `test_coding_external.py` (the
+  adapter: backup writes the asked-for `.ncd`, restore is invoked with it, `success_regex` + non-zero exit,
+  and the one-click restore cascade picks external over signer over manual).
 - `idrive7-apps/apps/bimmhacks_hello/` is a small original example app (MIT, part of this project)
   that builds with the idrive7-apps kit; it is the starter for `docs/MAKE-YOUR-OWN-APP.md`.
 - `idrive7-apps/apps/bimmhacks_tuner/` is an original app (MIT, part of this project): gauges, CSV

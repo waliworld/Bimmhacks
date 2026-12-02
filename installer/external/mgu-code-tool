@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""mgu-code-tool - reference EXTERNAL coding tool for the full backup/restore handoff.
+
+This is a STUB you wire your own coding utility into (Autel / E-Sys / a vendored CLI / your service).
+The installer's one-click auto-invokes it as a subprocess at the right moment instead of doing the
+coding backup / write itself. It contains no BMW credential - the credential lives in YOUR tool.
+
+    mgu-code-tool backup  --vin <VIN> --ip <IP> --out <ncd_path>   # read car -> write .ncd to <ncd_path>
+    mgu-code-tool restore --vin <VIN> --ip <IP> --in  <ncd_path>   # write the .ncd back to the car
+
+Point the installer at it in installer/mgu-coding-tool.json (git-ignored, never shipped); see
+installer/external/README.md. The installer treats a non-zero exit as failure, and for restore it can
+also require a success line (default: this tool prints "RESTORE OK").
+
+WHAT YOU DO: replace do_backup() / do_restore() below with calls into your real tool. Until you do, this
+stub writes / accepts a PLACEHOLDER .ncd and warns on stderr, so the whole one-click flow can be dry-run
+end to end before the real tool is wired in. The placeholder is NOT a real coding capture.
+"""
+import argparse
+import os
+import sys
+
+PLACEHOLDER_SREC = (
+    'S00F0000636F64696E672D706C616365686F6C64657289\n'   # S0 header "coding-placeholder"
+    'S9030000FC\n'                                          # S9 terminator, no data
+)
+
+
+def do_backup(vin, ip, out_path):
+    """Read the car's coding and write a real .ncd (Motorola S-record) to out_path.
+
+    TODO(you): call your real coding tool here, e.g.
+        subprocess.run(['/opt/autel/cli','read-coding','--vin',vin,'--ip',ip,'--out',out_path], check=True)
+    It must leave a valid .ncd at out_path. Do NOT bake any credential into this repo.
+    """
+    raise NotImplementedError
+
+
+def do_restore(vin, ip, in_path):
+    """Write the saved .ncd (in_path) back to the car with your real coding tool.
+
+    TODO(you): call your real coding tool here, e.g.
+        subprocess.run(['/opt/autel/cli','write-coding','--vin',vin,'--ip',ip,'--in',in_path], check=True)
+    """
+    raise NotImplementedError
+
+
+def _warn(msg):
+    sys.stderr.write('mgu-code-tool: ' + msg + '\n')
+
+
+def cmd_backup(a):
+    try:
+        do_backup(a.vin, a.ip, a.out)
+    except NotImplementedError:
+        _warn('PLACEHOLDER backup - do_backup() is not wired to a real tool yet; writing a placeholder '
+              '.ncd (NOT a real coding capture). Edit installer/external/mgu-code-tool do_backup().')
+        with open(a.out, 'w') as f:
+            f.write(PLACEHOLDER_SREC)
+    if not os.path.isfile(a.out):
+        _warn('backup produced no file at %s' % a.out)
+        return 1
+    print('BACKUP OK %s' % a.out)
+    return 0
+
+
+def cmd_restore(a):
+    if not a.inp or not os.path.isfile(a.inp):
+        _warn('restore: .ncd not found: %s' % a.inp)
+        return 2
+    try:
+        do_restore(a.vin, a.ip, a.inp)
+    except NotImplementedError:
+        _warn('PLACEHOLDER restore - do_restore() is not wired to a real tool yet; a real car is NOT '
+              'written. Edit installer/external/mgu-code-tool do_restore().')
+    print('RESTORE OK')
+    return 0
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog='mgu-code-tool')
+    sub = p.add_subparsers(dest='cmd', required=True)
+    b = sub.add_parser('backup'); b.add_argument('--vin'); b.add_argument('--ip'); b.add_argument('--out', required=True)
+    b.set_defaults(fn=cmd_backup)
+    r = sub.add_parser('restore'); r.add_argument('--vin'); r.add_argument('--ip')
+    r.add_argument('--in', dest='inp', required=True); r.set_defaults(fn=cmd_restore)
+    a = p.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

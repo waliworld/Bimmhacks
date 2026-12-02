@@ -155,6 +155,11 @@ the saved `.ncd` with **Autel / E-Sys / BimmerUtility** (or code **HU_MGU by FA*
 > at `installer/signer/mgu-sign`, and wire your real signer into that stub's `sign()`. Full steps and the
 > contract are in **`installer/signer/README.md`**. The stub ships with a placeholder that a real car safely
 > rejects until you wire your credential in — so you can test the whole pipeline first.
+>
+> **Or a full handoff.** Instead of the signer, you can point the installer at your own coding tool
+> (`installer/mgu-coding-tool.json`) and it will auto-invoke that tool to do the whole backup / restore.
+> One-click picks per car: **external tool → coding signer → saved `.ncd` + Autel**. See
+> **`installer/external/README.md`**.
 
 ## App Store
 
