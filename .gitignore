@@ -21,3 +21,7 @@ __pycache__/
 # but DO keep the shared flash assets the root-access tool needs
 !tools/idrive7-8-ssh-root/data/assets/
 !tools/idrive7-8-ssh-root/data/assets/*
+
+# HU_MGU coding SecurityAccess credential - never commit
+installer/mgu-coding-key.json
+mgu-coding-key.json

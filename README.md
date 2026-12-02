@@ -17,8 +17,9 @@ from the car's own screen.
     coding data itself as a real **`.ncd`** (Motorola S-record — byte-for-byte what the head unit holds, the
     format **E-Sys / BimmerUtility / Autel** restore from). This is the copy you put back after a flash. The
     restore card (Verify / Dry run / Restore) runs the **verified** read (`22`) / write (`2E`) protocol; the
-    write is gated on a CAFD+VIN match and on **SecurityAccess**, whose signed key this tool can't generate,
-    so without a key provider it stops safely and you restore the `.ncd` with Autel / E-Sys.
+    write is gated on a CAFD+VIN match and on **SecurityAccess**. That key is computed **offline** from the
+    seed (a local transform), so with the decoded seed→key installed (`installer/mgu_coding_key.py`) the
+    restore writes with **no Autel**; without it, it stops safely and you restore the `.ncd` with Autel / E-Sys.
   - **Read-only backup** — the root tool's read-only coding backup: scans the coding store
     (0x3000-0x3FFF) + identification, reads twice and verifies, and writes `coding_MGU.txt` +
     a `RESTORE.txt` that steers restore to VO / code-by-FA re-coding. It never writes to the car.
@@ -60,20 +61,20 @@ gates. Build and use: [docs/POCKET.md](docs/POCKET.md) (`installer/pocket_server
 Six tabs. **One-click** does the whole job from one screen; the other tabs are the same steps one at a time:
 
 - **One-click.** **Identify car** (read-only) fills the VIN and the head unit from one status read. Tick what
-  to do and **Run all**: it backs up the coding (a real `.ncd`), flashes + enables SSH, and installs the App
-  Store — in that order, through the same guarded actions as the single buttons (backup gate, head-unit
-  mismatch refusal). It stops at the first problem and lists what is done and what is left. Rooting does
-  **not** change coding, so nothing is written back during One-click; the coding step is a safety net that
-  records where the saved `.ncd` is and reminds you to restore it with Autel / E-Sys only if a flash ever
-  wipes the coding. The **Backups** list on the right holds every backup for every car, with Verify / Dry
-  run / Restore / Open folder. Command line: `full-setup --yes-flash [--arch …] [--no-flash] [--no-store]`
-  and `list-backups`.
+  to do and **Run all**: it backs up the coding (a real `.ncd`), flashes + enables SSH, **writes the coding
+  back** and installs the App Store — in that order, through the same guarded actions as the single buttons
+  (backup gate, head-unit mismatch refusal, CAFD+VIN match on restore). It stops at the first problem and
+  lists what is done and what is left. The flash wipes the coding; with the **coding key** installed
+  (`installer/mgu_coding_key.py`) One-click writes it back with **no Autel**, and without the key that step
+  becomes a TO-DO to restore the `.ncd` with Autel / E-Sys. The **Backups** list on the right holds every
+  backup for every car, with Verify / Dry run / Restore / Open folder. Command line:
+  `full-setup --yes-flash [--arch …] [--no-flash] [--no-restore] [--no-store]` and `list-backups`.
 - **Root access.** Detect the VIN by broadcast, **back up the coding** over ENET, then **Flash + enable
   SSH** — which forces a backup first (take one now, or confirm a warning that you have one from another
   tool). **Fix blue screen** recovers a unit stuck in programming mode. The card on the right is the
   **coding restore** — Verify / Dry run / Restore, which runs the verified write sequence back to the car;
-  the write needs the SecurityAccess key this tool can't generate, so without a key provider it stops
-  safely and you restore the saved `.ncd` with Autel / E-Sys.
+  with the coding key installed it writes with no Autel, and without it the write stops safely and you
+  restore the saved `.ncd` with Autel / E-Sys.
 - **App Store.** Install the on-car MGU **App Store** (its renderer and internet uplink, each explained),
   and the installer restarts the head unit for you so the Store comes up. Add **RideTube** (and your own
   repo) to it in one click — from there every app installs on the car, from the Store.
@@ -98,8 +99,9 @@ There are two independent coding backups in `coding-backups/`, and you can take 
   coding data itself as a real **`.ncd`** (Motorola S-record — byte-for-byte what the head unit holds, the
   format **E-Sys / BimmerUtility / Autel** restore from). This is *the coding to write back* after a flash.
   The restore card runs the verified `22`/`2E` protocol, gated on a CAFD-versions-and-VIN match and a typed
-  confirmation, with Verify / Dry run (never write); the actual write needs the SecurityAccess key (a signed
-  token this tool can't generate), so the reliable restore is the saved `.ncd` with Autel / E-Sys.
+  confirmation, with Verify / Dry run (never write); the write needs the **coding key** installed
+  (`installer/mgu_coding_key.py`) — with it, restore writes with no Autel; without it, restore the `.ncd`
+  with Autel / E-Sys.
 - **Read-only backup** (the root tool's preflight) — scans the coding store (DID 0x3000-0x3FFF) and
   identification, reads twice and compares, and writes `coding_MGU.txt` with a `RESTORE.txt` that steers
   restore to **VO / code-by-FA re-coding** in E-Sys or BimmerCode (the dependable path — a whole-blob
@@ -111,11 +113,12 @@ coding write can leave the HMI partly-coded, so keep E-Sys / Autel ready as the 
 
 The **restore** is safe-by-construction: it only ever writes back the exact coding DIDs it read, gates on
 a CAFD-versions-and-VIN match, and requires a typed confirmation. **Verify** and **Dry run** never write.
-The over-the-wire protocol (read `22`, write `2E`, the `.ncd` S-record format) is verified; the one step
-this tool can't do is **SecurityAccess** — the `27 02` key is a signed token BMW does not let you compute,
-so without an external key provider the write stops safely and you restore the saved `.ncd` with **Autel /
-E-Sys / BimmerUtility**, which hold that credential. The flash still refuses until you confirm you have a
-backup — from this tool, BimmerCode, E-Sys or Autel.
+The over-the-wire protocol (read `22`, write `2E`, the `.ncd` S-record format) is verified. The one piece
+that is a credential is **SecurityAccess** (`27 02`): the key is computed **offline** from the seed over the
+ENET link, so it is a local transform — drop the decoded seed→key into `installer/mgu_coding_key.py` (with a
+couple of real captured pairs; the tool verifies them before it will use the key) and restore writes with
+**no Autel**. Until then the write stops safely and you restore the `.ncd` with Autel / E-Sys. The flash
+still refuses until you confirm you have a backup — from this tool, BimmerCode, E-Sys or Autel.
 
 ## What's in this repository
 

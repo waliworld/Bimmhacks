@@ -3,8 +3,10 @@
 Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
 
 1. **Root access** over an ENET cable (one flash per car), with a **coding backup** taken first.
-2. **Coding backup as a real `.ncd`** — the actual coding bytes, in the format E-Sys / BimmerUtility /
-   Autel restore from (rooting doesn't change coding; this is your safety net if a flash ever wipes it).
+2. **Coding backup & restore** — the backup is a real `.ncd` (the actual coding bytes, read with no key);
+   the flash wipes the coding, and restore writes it back over the verified protocol. The write needs the
+   **coding key** installed (`installer/mgu_coding_key.py`); with it, One-click restores with **no Autel**,
+   and without it you restore the `.ncd` with Autel / E-Sys.
 3. An **on-car App Store** — once it is installed, you browse, install and update every app from the
    car's own screen (RideTube, cluster/HUD maps, IterioDev's car-apps, and your own repo).
 
@@ -46,28 +48,27 @@ The first tab does the whole job and keeps every backup in one list.
    **id8-bdc3** (M2 / M3 / M4 / X3M / X4M); for an **X7 LCI, XM or a U-chassis** car change it to **id8-bcp**
    — the variant can't be read from the car.
 3. Tick the steps (all on by default): **Back up coding** (always, first) · **Flash + enable SSH** (untick if
-   the car is already rooted) · **Coding safety net** (saves a real `.ncd`) · **Install the App Store**.
-4. **Run all**, read the summary dialog, confirm. It runs in order and **stops at the first problem**, then
-   shows a summary like:
+   the car is already rooted) · **Restore coding** (writes the `.ncd` back) · **Install the App Store**.
+4. **Run all**, read the summary dialog, confirm. It runs in order and **stops at the first problem**. With
+   the coding key installed the summary reads:
    ```
    DONE    Back up coding - coding data captured
    DONE    Flash + enable SSH - root SSH on at 169.254.26.51
-   TO DO   Restore coding - coding saved as a real .ncd (restore with Autel / E-Sys only if a flash wipes it)
+   DONE    Restore coding - coding written back (no Autel)
    DONE    Install App Store - open Apps > Store on the car
    ```
    Nothing after a *failed* step runs. Fix that step on its own tab, then re-run with the done steps unticked.
-5. The coding step is a **safety net, not a car write**: enabling SSH (rooting) does **not** change your
-   coding, so nothing is written back during One-click. Your coding is saved as a real `.ncd`; if a flash
-   ever wipes it, restore that `.ncd` with **Autel / E-Sys / BimmerUtility**. (Writing coding needs the
-   SecurityAccess key those tools hold — a signed token this installer can't generate.)
+5. **The flash wipes the coding, and the coding key puts it back.** With the key installed
+   (`installer/mgu_coding_key.py`), One-click writes the coding back itself — **no Autel**. If the key is
+   **not** installed yet, the restore step becomes a **TO DO**: your coding is saved as a real `.ncd`, so
+   restore it with **Autel / E-Sys / BimmerUtility** (then power-cycle) before the Store check is happy.
 
 **Backups (right-hand card).** Every coding backup this tool has taken, for every car, newest first.
-**Data** `full` = coding captured as a **real `.ncd`** (restore with Autel / E-Sys / BimmerUtility);
-`info` = versions only (re-code by FA). Pick one → **Verify** (compare with the car, read-only) · **Dry
-run** (writes nothing) · **Restore (needs key)** — it refuses a backup from a different VIN, and refuses
-unless the car's CAFD versions match; the actual write needs the SecurityAccess key, so without a key
-provider it stops safely and you restore the `.ncd` with Autel / E-Sys. **Open folder** shows the files
-(`coding-backups/`), including the E-Sys / Autel-ready `.ncd` files.
+**Data** `full` = coding captured as a **real `.ncd`**; `info` = versions only (re-code by FA). Pick one →
+**Verify** (compare with the car, read-only) · **Dry run** (writes nothing) · **Restore (needs key)** — it
+refuses a backup from a different VIN, and refuses unless the car's CAFD versions match. With the coding key
+installed the write runs with no Autel; without it, it stops safely and you restore the `.ncd` with Autel /
+E-Sys. **Open folder** shows the files (`coding-backups/`), including the E-Sys / Autel-ready `.ncd` files.
 
 Command line: `python installer/bimmhacks_installer.py full-setup --yes-flash --arch id8-bdc3` (add
 `--no-flash` / `--no-store` to skip steps) and `… list-backups`.
@@ -119,24 +120,23 @@ Then:
 
 ### Coding restore — the right-hand card
 
-Enabling SSH (rooting) does **not** change your coding — so after a normal root you need nothing here. A
-**flash** *does* wipe the coding, and your backup's `.ncd` is the copy you put back. The reliable way to
-restore it is with **Autel / E-Sys / BimmerUtility** from the saved `.ncd` (or, from the versions snapshot,
-code **HU_MGU by FA / vehicle order**):
+A **flash** wipes the coding, and your backup's `.ncd` is the copy you put back. If the **coding key** is
+installed (`installer/mgu_coding_key.py`), the tool writes it back itself — **no Autel**. If not, restore
+the saved `.ncd` with **Autel / E-Sys / BimmerUtility** (or code **HU_MGU by FA** from the versions snapshot):
 
 - **Verify coding** — read-only. Reads the car and compares each coding DID to the backup. Writes nothing.
 - **Dry run** — shows what a restore *would* write, DID by DID. Writes nothing, needs no key.
 - **Restore coding (needs key)** — runs the verified write sequence back to the car. It refuses unless the
-  car's **CAFD versions and VIN match** the backup, and it **writes only the exact DIDs it read**. The one
-  step it can't do is **SecurityAccess**: the key is a *signed token* that can't be computed, so without a
-  key provider the write **stops safely having written nothing**.
+  car's **CAFD versions and VIN match** the backup, and it **writes only the exact DIDs it read**. With the
+  coding key installed it completes with no Autel; without it, it **stops safely having written nothing** at
+  SecurityAccess, and you restore the `.ncd` with Autel / E-Sys.
 
-> **Why the key?** BMW gates a coding write behind SecurityAccess (`27 02`), and the 32-byte key is a
-> signed/token response, not something derivable from a capture. **Autel / E-Sys / BimmerUtility hold that
-> credential**, which is exactly why you restore the `.ncd` with one of them. The over-the-wire protocol
-> itself (read with `22`, write with `2E`, the `.ncd` S-record format) is **verified** — only the key sits
-> outside this tool. `installer/coding-protocol.sample.json` is only for pointing the tool at a *different*
-> ECU's coding DIDs.
+> **The coding key.** BMW gates a coding write behind SecurityAccess (`27 02`). That key is computed
+> **offline** from the seed over the ENET link (no internet), so it is a **local transform** — once the
+> decoded seed→key is dropped into `installer/mgu_coding_key.py` (with a couple of real captured pairs to
+> verify it), restore writes with no Autel. The rest of the protocol (read `22`, write `2E`, the `.ncd`
+> S-record format) is already **verified**. `installer/coding-protocol.sample.json` is only for pointing the
+> tool at a *different* ECU's coding DIDs.
 
 ## App Store
 

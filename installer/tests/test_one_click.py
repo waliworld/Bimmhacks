@@ -113,6 +113,17 @@ class FullSetup(Harness):
         self.assertIn('DONE    Back up coding', msg)
         self.assertIn('FAILED  Flash + enable SSH', msg)
 
+    def test_with_the_coding_key_the_coding_is_written_back(self):
+        # when the decoded coding key is installed, One-click writes the coding back (no Autel) and restarts
+        real = bi.coding_key_installed
+        bi.coding_key_installed = lambda: True
+        self.addCleanup(setattr, bi, 'coding_key_installed', real)
+        r = bi.do_full_setup(self.lines.append, VIN, 'id8-bdc3', ['backup', 'flash', 'restore', 'store'])
+        self.assertEqual(self.order(), ['backup', 'flash', 'restore', 'restart', 'store'])
+        self.assertTrue(dict(self.calls)['restore']['confirm'])
+        self.assertTrue(dict(self.calls)['store']['restart'])
+        self.assertIn('DONE', str(r))
+
     def test_backup_without_coding_data_still_roots_and_installs(self):
         # versions-only backup: the coding is still on the car (rooting does not change it), so the Store
         # installs anyway; restore is flagged as a manual code-by-FA only if it is ever needed

@@ -153,9 +153,10 @@ class CodingProtocol(object):
 
     def _security_access(self):
         if self.security_key is None:
-            raise CodingError('Coding needs SecurityAccess, and the 32-byte 27 02 key is a signed token this '
-                              'tool cannot generate (no key provider configured). The .ncd backup is restorable '
-                              'with E-Sys / BimmerUtility / Autel, which hold the coding credential.')
+            raise CodingError('Coding needs SecurityAccess (27 02), and no coding key is installed on this PC. '
+                              'Install the decoded HU_MGU seed->key in installer/mgu_coding_key.py to write from '
+                              'here, or restore the saved .ncd with Autel / E-Sys / BimmerUtility. (Reading / '
+                              'backing up coding needs no key and already works.)')
         seed = self._uds(b'\x27\x01\xFF\xFF\xFF\xFF')
         if seed is None or seed.negative or len(seed.data) < 2 or seed.data[0] != 0x67:
             raise CodingError('SecurityAccess requestSeed (27 01) was refused.')
@@ -475,6 +476,20 @@ def _match_gate(backup, client, log):
     return live_cafd
 
 
+def default_security_key():
+    """The built-in HU_MGU coding seed->key provider, IF one is installed and verifies against real
+    captured pairs (installer/mgu_coding_key.py). -> callable(seed)->key bytes, or None. None means a
+    coding WRITE stops safely at SecurityAccess and the .ncd is restored with Autel / E-Sys instead."""
+    try:
+        import mgu_coding_key as mk
+    except ImportError:
+        return None
+    try:
+        return mk.seed_to_key if mk.is_available() else None
+    except Exception:
+        return None
+
+
 def _coding_from_backup(backup):
     """{did:int -> bytes} from a schema-3 backup's coding block, or {}."""
     dids = (backup.get('coding') or {}).get('dids') or {}
@@ -483,9 +498,10 @@ def _coding_from_backup(backup):
 
 def restore(backup, gateway='auto', mgu_ip=None, log=print, dry_run=False, confirm=False, security_key=None):
     """Write the saved coding back via the VERIFIED apply sequence (10 03 / 10 41 / SecurityAccess / 2E per
-    DID / finalise / short-VIN / reset / clear). Gated by a CAFD+VIN match and a confirmation. Needs a
-    security-access KEY PROVIDER (the 32-byte 27 02 token this tool cannot compute); without one the write
-    stops at SecurityAccess having changed nothing - the .ncd is restorable with Autel / E-Sys. -> dict."""
+    DID / finalise / short-VIN / reset / clear). Gated by a CAFD+VIN match and a confirmation. The write
+    needs a security-access key: either the built-in HU_MGU key (installer/mgu_coding_key.py, once the
+    decoded seed->key is installed) or a `security_key` passed in. With no key it stops at SecurityAccess
+    having changed nothing - the .ncd stays restorable with Autel / E-Sys. -> dict."""
     from mgu7 import diag, hsfz
     did_data = _coding_from_backup(backup)
     if not did_data:
@@ -494,6 +510,8 @@ def restore(backup, gateway='auto', mgu_ip=None, log=print, dry_run=False, confi
     if not dry_run and not confirm:
         raise CodingError('Refusing to write coding without confirmation. A wrong coding write can leave the HMI '
                           'partly-coded. Re-run with the confirmation. A dry run (--dry-run) writes nothing.')
+    if security_key is None:
+        security_key = default_security_key()    # the built-in key, if one is installed and verified
     client, gw, _ = _open_client(gateway, mgu_ip, backup.get('vin'), log)
     report = {'written': [], 'failed': [], 'dry_run': dry_run}
     try:
