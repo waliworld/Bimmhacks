@@ -129,14 +129,17 @@ This project bundles three upstream repositories, each copied unchanged except w
   BimmerUtility backup), then can **verify** and **restore** it. The protocol is the VERIFIED HU_MGU one
   (read `22 30xx`, write `2E 30xx`, SecurityAccess, finalise/short-VIN/reset/clear). Restore is
   safe-by-construction: it writes only the DIDs it read, gates on a CAFD-versions-and-VIN match, and
-  requires a typed confirmation. The SecurityAccess key (`27 02`) is computed offline from the seed, so it
-  is a local transform kept in `installer/mgu_coding_key.py` (a drop-in slot: the decoded seed→key plus real
-  captured pairs it must reproduce before `is_available()`/`default_security_key()` will use it — two guards
-  against a wrong key, the car's own NRC being the third). With the key installed, restore/One-click write
-  with no Autel; without it the write stops safely and the `.ncd` is restored with Autel / E-Sys. Tests:
-  `test_coding_key.py` (the slot + interlock + end-to-end write with an installed key),
-  `test_coding_restore.py` (round-trip with a test key, the gates, a no-key write writes nothing) and
-  `test_coding_backup.py` (the `.ncd` parses back to the DIDs read).
+  requires a typed confirmation. The SecurityAccess response (`27 02`) is a ~132-byte cryptographic signature
+  over the 8-byte seed (`00 00 00 20` + 128 bytes) from BMW's signing credential — not a pasteable key, and
+  not a transform recoverable from captured seed→key pairs. So the installer holds no credential and
+  **delegates** each seed to a signer the operator configures in `installer/mgu-coding-signer.json`
+  (`installer/mgu_coding_signer.py`: a `command` subprocess signer or an `http` signing service; the
+  credential lives with the signer, never in the repo, and the config file is gitignored). With a signer
+  configured, restore/One-click write with no Autel; without one the write stops safely at SecurityAccess and
+  the `.ncd` is restored with Autel / E-Sys — the car's own NRC on a bad signature is the final guard. Tests:
+  `test_coding_signer.py` (the signer slot: no-signer/unavailable, a command signer used, end-to-end restore
+  delegating to the signer), `test_coding_restore.py` (round-trip with a test signer, the gates, a no-signer
+  write writes nothing) and `test_coding_backup.py` (the `.ncd` parses back to the DIDs read).
 - `idrive7-apps/apps/bimmhacks_hello/` is a small original example app (MIT, part of this project)
   that builds with the idrive7-apps kit; it is the starter for `docs/MAKE-YOUR-OWN-APP.md`.
 - `idrive7-apps/apps/bimmhacks_tuner/` is an original app (MIT, part of this project): gauges, CSV

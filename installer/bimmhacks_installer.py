@@ -34,7 +34,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.28.0'
+VERSION = '1.29.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -628,21 +628,22 @@ def do_verify_coding(log, backup_json, ip=None, gateway='auto', arch='id7'):
     return code == 0
 
 
-def coding_key_installed():
-    """True if a verified HU_MGU coding seed->key is installed (installer/mgu_coding_key.py), so a coding
-    WRITE (restore) can run from here with no Autel. False -> restore is code-by-FA / Autel from the .ncd."""
+def coding_signer_configured():
+    """True if a HU_MGU coding signer is configured (installer/mgu_coding_signer.py), so a coding WRITE
+    (restore) can run from here with no Autel. SecurityAccess is a signature over the seed, so the write is
+    delegated to the operator's signer; the installer holds no credential. False -> Autel / E-Sys from the .ncd."""
     try:
-        import mgu_coding_key as mk
-        return bool(mk.is_available())
+        import mgu_coding_signer as sg
+        return bool(sg.is_available())
     except Exception:
         return False
 
 
 def do_restore_coding(log, backup_json, ip=None, gateway='auto', arch='id7', dry_run=False, confirm=False):
     """Write the saved coding back over the verified protocol. A dry run lists what would be written and
-    needs nothing special; a real write needs the SecurityAccess key (the decoded HU_MGU seed->key in
-    installer/mgu_coding_key.py). Without the key installed the write is refused and you restore the saved
-    .ncd with Autel / E-Sys instead. -> exit code."""
+    needs nothing special; a real write needs a coding signer (SecurityAccess is a signature over the seed;
+    configure installer/mgu-coding-signer.json). Without a signer the write is refused and you restore the
+    saved .ncd with Autel / E-Sys instead. -> exit code."""
     if not backup_json or not os.path.isfile(backup_json):
         raise InstallerError('Pick a coding backup (.json) to restore from.')
     args = ['restore', '--backup', backup_json]
@@ -652,9 +653,9 @@ def do_restore_coding(log, backup_json, ip=None, gateway='auto', arch='id7', dry
         args.append('--confirm-restore')
     code, _ = _run_coding(args, log, gateway=gateway, ip=ip, arch=arch)
     if code == 2:
-        raise InstallerError('Coding was not written: no coding key is installed for the SecurityAccess the '
-                             'write needs (see the log above). Install the decoded seed->key in '
-                             'installer/mgu_coding_key.py, or restore the saved .ncd with Autel / E-Sys.')
+        raise InstallerError('Coding was not written: no coding signer is configured for the SecurityAccess the '
+                             'write needs (see the log above). Point installer/mgu-coding-signer.json at your '
+                             'signing service, or restore the saved .ncd with Autel / E-Sys.')
     if code:
         raise InstallerError('The coding restore did not complete cleanly (see the log above). Finish it with '
                              'E-Sys / Autel from the saved .ncd files before relying on the car.')
@@ -1505,8 +1506,8 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
                     ncd = bool(bj2.get('ncd_captured')) and bj2.get('ncd_protocol') == 'confirmed'
             except (OSError, ValueError):
                 ncd = False
-        if bj and ncd and coding_key_installed():
-            # the coding key is installed -> write the coding back for real, no Autel
+        if bj and ncd and coding_signer_configured():
+            # a coding signer is configured -> write the coding back for real, no Autel
             try:
                 do_restore_coding(log, bj, gateway=gateway, arch=arch or 'id7', confirm=True)
             except InstallerError as e:
@@ -1514,12 +1515,12 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
             mark('restore', 'done', os.path.basename(bj))
         elif bj and ncd:
             ncd_dir = bj[:-5] + '.ncd'
-            mark('restore', 'manual', 'coding saved as a real .ncd (%s) - install the coding key to write it from '
-                 'here, or restore with Autel / E-Sys' % os.path.basename(ncd_dir))
+            mark('restore', 'manual', 'coding saved as a real .ncd (%s) - configure the coding signer to write it '
+                 'from here, or restore with Autel / E-Sys' % os.path.basename(ncd_dir))
             log('Your coding is saved as a real .ncd here:')
             log('  ' + ncd_dir)
-            log('No coding key is installed, so it is not written back automatically. Restore that .ncd with')
-            log('Autel / E-Sys / BimmerUtility, or install the decoded seed->key (installer/mgu_coding_key.py)')
+            log('No coding signer is configured, so it is not written back automatically. Restore that .ncd with')
+            log('Autel / E-Sys / BimmerUtility, or point installer/mgu-coding-signer.json at your signing service')
             log('and re-run - then One-click writes the coding back itself.')
         else:
             mark('restore', 'manual', 'no coding data captured - code HU_MGU by FA in E-Sys / BimmerCode if needed')
@@ -1806,7 +1807,7 @@ def run_gui():
     para(c0, 'Wired ENET cable, ignition on, battery charger on. 1) Identify the car. 2) Tick what to do. '
              '3) Run all - it backs up the coding (a real .ncd), roots the head unit, writes the coding back '
              'and installs the App Store, in that order, and stops safely at the first problem telling you '
-             'where. (Writing the coding back needs the coding key installed; without it the .ncd is restored '
+             'where. (Writing the coding back needs the coding signer configured; without it the .ncd is restored '
              'with Autel / E-Sys.)', wrap=470)
     oc_steps = {
         'flash': tk.BooleanVar(value=True),
@@ -1867,8 +1868,8 @@ def run_gui():
                 lines.append('id8: bdc3 = M2/M3/M4/X3M/X4M, bcp = X7 LCI / XM / U-chassis. Is %s right?' % arch)
         if 'restore' in steps:
             lines.append('Coding is backed up as a real .ncd and written back after the flash' +
-                         (' (coding key installed).' if coding_key_installed() else
-                          '. No coding key installed yet, so restore the .ncd with Autel / E-Sys.'))
+                         (' (coding signer configured).' if coding_signer_configured() else
+                          '. No coding signer configured yet, so restore the .ncd with Autel / E-Sys.'))
         lines.append('Wired ENET, ignition on, battery charger on. Run now?')
         if not messagebox.askokcancel('Run all', '\n'.join(lines)):
             return
@@ -1890,7 +1891,7 @@ def run_gui():
     title(b0, 'Backup & restore')
     para(b0, 'Every coding backup this tool has taken, newest first. Pick one to verify it against the car, '
              'dry-run it, or write it back. Data: "full" = coding captured as a real .ncd; "info" = versions '
-             'only (re-code by FA). Writing coding back needs the coding key installed (mgu_coding_key.py); '
+             'only (re-code by FA). Writing coding back needs the coding signer configured (mgu_coding_signer.py); '
              'without it, restore the .ncd with Autel / E-Sys / BimmerUtility.', wrap=330)
     bt = ttk.Treeview(b0, columns=('vin', 'taken', 'data'), show='headings', height=7, selectmode='browse')
     for col, head, wd in (('vin', 'VIN', 150), ('taken', 'Taken (UTC)', 116), ('data', 'Data', 52)):
@@ -1932,12 +1933,12 @@ def run_gui():
                                     'saved CAFD versions tell you which), or retake the backup on a unit that hands '
                                     'its coding over.')
                 return
-            keyed = coding_key_installed()
-            detail = ('The coding key is installed, so this writes the coding back over the verified protocol.'
+            keyed = coding_signer_configured()
+            detail = ('A coding signer is configured, so this writes the coding back over the verified protocol.'
                       if keyed else
-                      'No coding key is installed, so this stops safely (writing nothing) at SecurityAccess - '
-                      'restore the .ncd with Autel / E-Sys instead, or install the decoded key '
-                      '(installer/mgu_coding_key.py).')
+                      'No coding signer is configured, so this stops safely (writing nothing) at SecurityAccess - '
+                      'restore the .ncd with Autel / E-Sys instead, or configure the coding signer '
+                      '(installer/mgu-coding-signer.json).')
             if not messagebox.askyesno('Restore coding',
                                        'Write the coding from %s (taken %s) back to the car?\n\n%s\n\nIt refuses '
                                        'unless the car\'s CAFD versions and VIN match the backup. Continue?'
@@ -1961,7 +1962,7 @@ def run_gui():
     button(bb2, 'Refresh', refresh_backups)
     button(bb2, 'Open folder', lambda: (os.makedirs(CODING_BACKUP_DIR, exist_ok=True), _open_path(CODING_BACKUP_DIR)))
     bb3 = row(b0, pady=(0, 12))
-    button(bb3, 'Restore (needs key)', lambda: on_bk('restore'), style='Danger.TButton')
+    button(bb3, 'Restore (needs signer)', lambda: on_bk('restore'), style='Danger.TButton')
 
     # ======================================================= 1. Root access (+ coding backup / restore)
     p1 = section('Root access')
@@ -2104,9 +2105,10 @@ def run_gui():
     para(c1b, 'A flash wipes the head unit\'s coding. "Back up coding" saves a real .ncd - the actual coding '
               'bytes, in the Motorola S-record format E-Sys / BimmerUtility / Autel read - plus the CAFD versions '
               '+ VIN. "Restore" writes that coding back over the verified protocol, gated on a CAFD + VIN match.', wrap=320)
-    notice(c1b, 'A coding WRITE needs the coding key installed (installer/mgu_coding_key.py - the decoded HU_MGU '
-                'seed->key). With it, Restore writes with no Autel; without it, Restore stops safely (writing '
-                'nothing) and you restore the .ncd with Autel / E-Sys. "Verify" and "Dry run" never write.', wrap=300)
+    notice(c1b, 'A coding WRITE needs a coding signer configured (installer/mgu-coding-signer.json). SecurityAccess '
+                'is a signature over the seed, so the write is delegated to your signer - the tool holds no '
+                'credential. Without a signer, Restore stops safely (writing nothing) and you restore the .ncd with '
+                'Autel / E-Sys. "Verify" and "Dry run" never write.', wrap=300)
     bf = row(c1b, pady=(6, 2))
     ttk.Label(bf, text='Backup', style='Muted.TLabel').pack(side='left', padx=(4, 8))
     button(bf, 'Browse', lambda: _pick_backup(), side='right')
@@ -2127,11 +2129,11 @@ def run_gui():
         _, _, _, arch = conn_values()
         bk = restore_var.get().strip()
         if not dry:
-            keyed = coding_key_installed()
-            detail = ('The coding key is installed, so this writes the coding back over the verified protocol, no '
+            keyed = coding_signer_configured()
+            detail = ('A coding signer is configured, so this writes the coding back over the verified protocol, no '
                       'Autel needed.' if keyed else
-                      'No coding key is installed, so this stops safely (writing nothing) at SecurityAccess - '
-                      'restore the .ncd with Autel / E-Sys, or install the decoded key (installer/mgu_coding_key.py).')
+                      'No coding signer is configured, so this stops safely (writing nothing) at SecurityAccess - '
+                      'restore the .ncd with Autel / E-Sys, or configure the signer (installer/mgu-coding-signer.json).')
             if not messagebox.askyesno('Restore coding',
                                        'Write the saved coding back to the car?\n\n%s\n\nIt refuses unless the car\'s '
                                        'CAFD versions and VIN match the backup. Continue?' % detail):
@@ -2145,7 +2147,7 @@ def run_gui():
     button(vr, 'Verify coding', on_verify)
     button(vr, 'Dry run', lambda: on_restore(True))
     vr2 = row(c1b, pady=(0, 12))
-    button(vr2, 'Restore coding (needs key)', lambda: on_restore(False), style='Danger.TButton')
+    button(vr2, 'Restore coding (needs signer)', lambda: on_restore(False), style='Danger.TButton')
 
     # ======================================================= 2. App Store
     p2 = section('App Store')
@@ -2527,7 +2529,7 @@ def main(argv=None):
     ap.add_argument('--dry-run', action='store_true', help='restore-coding: show what would be written, write nothing')
     ap.add_argument('--confirm-restore', action='store_true',
                     help='restore-coding: I accept a coding write can leave the HMI partly-coded, E-Sys/Autel ready '
-                         '(a real write needs the coding key installed in installer/mgu_coding_key.py)')
+                         '(a real write needs a coding signer configured in installer/mgu-coding-signer.json)')
     ap.add_argument('--repo', help='install-our-apps / usb-repo: a GitHub owner/repo source')
     ap.add_argument('--stage', help='install-*-apps / usb-repo: stage the apps to this folder / USB for offline install')
     ap.add_argument('--no-renderer', action='store_true', help='store-install: leave out the renderer')

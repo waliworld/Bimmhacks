@@ -113,11 +113,11 @@ class FullSetup(Harness):
         self.assertIn('DONE    Back up coding', msg)
         self.assertIn('FAILED  Flash + enable SSH', msg)
 
-    def test_with_the_coding_key_the_coding_is_written_back(self):
-        # when the decoded coding key is installed, One-click writes the coding back (no Autel) and restarts
-        real = bi.coding_key_installed
-        bi.coding_key_installed = lambda: True
-        self.addCleanup(setattr, bi, 'coding_key_installed', real)
+    def test_with_a_coding_signer_the_coding_is_written_back(self):
+        # when a coding signer is configured, One-click writes the coding back (no Autel) and restarts
+        real = bi.coding_signer_configured
+        bi.coding_signer_configured = lambda: True
+        self.addCleanup(setattr, bi, 'coding_signer_configured', real)
         r = bi.do_full_setup(self.lines.append, VIN, 'id8-bdc3', ['backup', 'flash', 'restore', 'store'])
         self.assertEqual(self.order(), ['backup', 'flash', 'restore', 'restart', 'store'])
         self.assertTrue(dict(self.calls)['restore']['confirm'])

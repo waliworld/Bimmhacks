@@ -4,9 +4,11 @@ Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
 
 1. **Root access** over an ENET cable (one flash per car), with a **coding backup** taken first.
 2. **Coding backup & restore** — the backup is a real `.ncd` (the actual coding bytes, read with no key);
-   the flash wipes the coding, and restore writes it back over the verified protocol. The write needs the
-   **coding key** installed (`installer/mgu_coding_key.py`); with it, One-click restores with **no Autel**,
-   and without it you restore the `.ncd` with Autel / E-Sys.
+   the flash wipes the coding, and restore writes it back over the verified protocol. The write's
+   SecurityAccess is a **signature over the seed**, so it is delegated to a **coding signer** you run
+   (`installer/mgu-coding-signer.json` — your signing service, or a local signer). With a signer configured,
+   One-click restores with **no Autel**; without one you restore the `.ncd` with Autel / E-Sys. The installer
+   never holds a BMW credential.
 3. An **on-car App Store** — once it is installed, you browse, install and update every app from the
    car's own screen (RideTube, cluster/HUD maps, IterioDev's car-apps, and your own repo).
 
@@ -50,7 +52,7 @@ The first tab does the whole job and keeps every backup in one list.
 3. Tick the steps (all on by default): **Back up coding** (always, first) · **Flash + enable SSH** (untick if
    the car is already rooted) · **Restore coding** (writes the `.ncd` back) · **Install the App Store**.
 4. **Run all**, read the summary dialog, confirm. It runs in order and **stops at the first problem**. With
-   the coding key installed the summary reads:
+   a coding signer configured the summary reads:
    ```
    DONE    Back up coding - coding data captured
    DONE    Flash + enable SSH - root SSH on at 169.254.26.51
@@ -58,16 +60,16 @@ The first tab does the whole job and keeps every backup in one list.
    DONE    Install App Store - open Apps > Store on the car
    ```
    Nothing after a *failed* step runs. Fix that step on its own tab, then re-run with the done steps unticked.
-5. **The flash wipes the coding, and the coding key puts it back.** With the key installed
-   (`installer/mgu_coding_key.py`), One-click writes the coding back itself — **no Autel**. If the key is
-   **not** installed yet, the restore step becomes a **TO DO**: your coding is saved as a real `.ncd`, so
-   restore it with **Autel / E-Sys / BimmerUtility** (then power-cycle) before the Store check is happy.
+5. **The flash wipes the coding, and the signer puts it back.** With a coding signer configured
+   (`installer/mgu-coding-signer.json`), One-click writes the coding back itself — **no Autel**. If no signer
+   is configured yet, the restore step becomes a **TO DO**: your coding is saved as a real `.ncd`, so restore
+   it with **Autel / E-Sys / BimmerUtility** (then power-cycle) before the Store check is happy.
 
 **Backups (right-hand card).** Every coding backup this tool has taken, for every car, newest first.
 **Data** `full` = coding captured as a **real `.ncd`**; `info` = versions only (re-code by FA). Pick one →
-**Verify** (compare with the car, read-only) · **Dry run** (writes nothing) · **Restore (needs key)** — it
-refuses a backup from a different VIN, and refuses unless the car's CAFD versions match. With the coding key
-installed the write runs with no Autel; without it, it stops safely and you restore the `.ncd` with Autel /
+**Verify** (compare with the car, read-only) · **Dry run** (writes nothing) · **Restore (needs signer)** — it
+refuses a backup from a different VIN, and refuses unless the car's CAFD versions match. With a coding signer
+configured the write runs with no Autel; without it, it stops safely and you restore the `.ncd` with Autel /
 E-Sys. **Open folder** shows the files (`coding-backups/`), including the E-Sys / Autel-ready `.ncd` files.
 
 Command line: `python installer/bimmhacks_installer.py full-setup --yes-flash --arch id8-bdc3` (add
@@ -120,23 +122,34 @@ Then:
 
 ### Coding restore — the right-hand card
 
-A **flash** wipes the coding, and your backup's `.ncd` is the copy you put back. If the **coding key** is
-installed (`installer/mgu_coding_key.py`), the tool writes it back itself — **no Autel**. If not, restore
+A **flash** wipes the coding, and your backup's `.ncd` is the copy you put back. If a **coding signer** is
+configured (`installer/mgu-coding-signer.json`), the tool writes it back itself — **no Autel**. If not, restore
 the saved `.ncd` with **Autel / E-Sys / BimmerUtility** (or code **HU_MGU by FA** from the versions snapshot):
 
 - **Verify coding** — read-only. Reads the car and compares each coding DID to the backup. Writes nothing.
-- **Dry run** — shows what a restore *would* write, DID by DID. Writes nothing, needs no key.
-- **Restore coding (needs key)** — runs the verified write sequence back to the car. It refuses unless the
-  car's **CAFD versions and VIN match** the backup, and it **writes only the exact DIDs it read**. With the
-  coding key installed it completes with no Autel; without it, it **stops safely having written nothing** at
+- **Dry run** — shows what a restore *would* write, DID by DID. Writes nothing, needs no signer.
+- **Restore coding (needs signer)** — runs the verified write sequence back to the car. It refuses unless the
+  car's **CAFD versions and VIN match** the backup, and it **writes only the exact DIDs it read**. With a
+  coding signer configured it completes with no Autel; without it, it **stops safely having written nothing** at
   SecurityAccess, and you restore the `.ncd` with Autel / E-Sys.
 
-> **The coding key.** BMW gates a coding write behind SecurityAccess (`27 02`). That key is computed
-> **offline** from the seed over the ENET link (no internet), so it is a **local transform** — once the
-> decoded seed→key is dropped into `installer/mgu_coding_key.py` (with a couple of real captured pairs to
-> verify it), restore writes with no Autel. The rest of the protocol (read `22`, write `2E`, the `.ncd`
-> S-record format) is already **verified**. `installer/coding-protocol.sample.json` is only for pointing the
-> tool at a *different* ECU's coding DIDs.
+> **The coding signer.** BMW gates a coding write behind SecurityAccess (`27 02`): the car sends an 8-byte
+> **seed** and demands a ~132-byte **signature** over it (`00 00 00 20` + 128 bytes). That is a cryptographic
+> signature from BMW's signing credential, **not** a pasteable key and **not** a transform you can reproduce
+> from captured seed→key pairs — so the installer holds **no credential**. Instead it **delegates** each seed
+> to a signer you configure in `installer/mgu-coding-signer.json`: a local command, or your own signing
+> service (see below). The credential lives with that signer, never in the installer or the repo. The rest of
+> the protocol (read `22`, write `2E`, the `.ncd` S-record format) is already **verified** and needs no signer.
+> `installer/coding-protocol.sample.json` is only for pointing the tool at a *different* ECU's coding DIDs.
+>
+> Signer config — one of:
+> ```json
+> {"type": "command", "command": ["mgu-sign", "{seed_hex}"], "encoding": "hex", "timeout": 30}
+> {"type": "http", "url": "https://signer.example/sign", "request_field": "seed_hex",
+>  "response_field": "key_hex", "headers": {"Authorization": "Bearer …"}, "timeout": 20}
+> ```
+> The command (or HTTP service) receives the seed hex and returns the full `27 02` payload (the `00 00 00 20`
+> prefix + 128 signature bytes) as hex or base64. The file is gitignored; it is never committed or shipped.
 
 ## App Store
 
