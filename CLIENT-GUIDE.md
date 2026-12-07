@@ -124,8 +124,16 @@ Then:
 ### Coding restore — the right-hand card
 
 A **flash** wipes the coding, and your backup's `.ncd` is the copy you put back. If a **coding signer** is
-configured (`installer/mgu-coding-signer.json`), the tool writes it back itself — **no Autel**. If not, restore
-the saved `.ncd` with **Autel / E-Sys / BimmerUtility** (or code **HU_MGU by FA** from the versions snapshot):
+configured (`installer/mgu-coding-signer.json`), the tool writes it back itself over the verified protocol —
+**no Autel**. If not, the reliable manual path is to code **HU_MGU by FA (vehicle order / VO coding)** in
+E-Sys / BimmerCode.
+
+> **Why not just import the `.ncd`?** A flash wipes the **CAFD identifier** to `FFFFFFFF`. A raw `.ncd`
+> import (Autel / E-Sys / BimmerUtility) matches the file's CAFD to the one **on the unit** — with it wiped
+> there is nothing to map onto, so the import won't apply and you'll be forced to code by FA anyway. The
+> saved `.ncd` is still the exact record of your pre-flash coding (use it to **Verify**, or once the CAFD is
+> back). The dependable routes on a freshly-flashed unit are the **coding signer** (writes it over the wire)
+> or **code-by-FA** (rebuilds the CAFD, then codes).
 
 - **Verify coding** — read-only. Reads the car and compares each coding DID to the backup. Writes nothing.
 - **Dry run** — shows what a restore *would* write, DID by DID. Writes nothing, needs no signer.

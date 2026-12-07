@@ -34,7 +34,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.30.2'
+VERSION = '1.30.3'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -1610,14 +1610,19 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
                 stop('restore', e)
             mark('restore', 'done', os.path.basename(bj) + ' (signer)')
         elif bj and ncd_any:
-            mark('restore', 'manual', 'coding saved as a real .ncd (%s) - configure a coding signer or external '
-                 'tool to write it from here, or restore with Autel / E-Sys' % os.path.basename(ncd_dir))
-            log('Your coding is saved as a real .ncd here:')
+            mark('restore', 'manual', 'coding saved as a real .ncd (%s) - the flash wiped the CAFD, so code '
+                 'HU_MGU by FA (VO) in E-Sys / BimmerCode, or configure a coding signer / external tool to '
+                 'write it from here' % os.path.basename(ncd_dir))
+            log('Your coding is saved as a real .ncd here (the exact pre-flash values, for reference/verify):')
             log('  ' + ncd_dir)
-            log('It is not written back automatically: no external coding tool and no coding signer is')
-            log('configured. Restore that .ncd with Autel / E-Sys / BimmerUtility, or set up a signer')
-            log('(installer/mgu-coding-signer.json) or external tool (installer/mgu-coding-tool.json) and')
-            log('re-run - then One-click writes the coding back itself.')
+            log('It is not written back automatically: no coding signer or external tool is configured.')
+            log('IMPORTANT: a flash wipes the CAFD identifier (it now reads FFFFFFFF), so a raw .ncd import')
+            log('in Autel / E-Sys / BimmerUtility has no CAFD to map onto and will NOT apply. The reliable')
+            log('manual path is to code HU_MGU BY FA (vehicle order / VO coding) in E-Sys or BimmerCode,')
+            log('which rebuilds the CAFD and codes the car; then fully power-cycle it.')
+            log('To avoid this step next time, set up a coding signer (installer/mgu-coding-signer.json) or')
+            log('an external coding tool (installer/mgu-coding-tool.json) and re-run - then One-click writes')
+            log('the coding back itself over the verified protocol.')
         else:
             mark('restore', 'manual', 'no coding data captured - code HU_MGU by FA in E-Sys / BimmerCode if needed')
             log('No coding data was captured. If the coding needs restoring, code HU_MGU by FA (vehicle order)')
@@ -1637,9 +1642,11 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
             mark('store', 'manual', 'coding not restored yet - restore the coding and FULLY power-cycle, then run '
                  'the App Store step (the Store / renderer will not install until coding is restored)')
             log('Skipping the App Store: the flash wiped the coding and it was not restored in this run.')
-            log('The Store and its renderer will NOT install until the coding is fully restored. Restore it with')
-            log('a coding signer / external tool / Autel / E-Sys (or code HU_MGU by FA), do a FULL power cycle,')
-            log('then run the App Store step.')
+            log('The Store and its renderer will NOT install until the coding is fully restored. The flash')
+            log('wiped the CAFD (FFFFFFFF), so the reliable manual path is to code HU_MGU BY FA (VO) in E-Sys')
+            log('or BimmerCode (a raw .ncd import has no CAFD to map onto and will not apply). Or set up a')
+            log('coding signer / external tool so One-click writes it back. Then do a FULL power cycle and')
+            log('run the App Store step.')
         else:
             # use THIS car's key (from the flash just done, or its own enrollment) - never another car's
             key = state['key'] or newest_enrolled_key(vin, strict=True)
