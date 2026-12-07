@@ -29,8 +29,9 @@ This writes a **bench** key file (a throwaway RSA keypair) and prints its public
 `mgu-sign` produces a **real** 132-byte `27 02` signature over the seed, and the installer auto-uses it.
 It verifies against the bench/fake car in the tests (`FakeCar(verify_pubkey=…)`), so the full
 seed → sign → verify → write path and the payload shape are proven end to end — **a real head unit rejects
-a bench signature, so it never codes a real car.** `mgu-sign` prints a loud `BENCH signature …` note so you
-can't mistake it for the real thing.
+a bench signature, so it never codes a real car.** `python3 installer/mgu_coding_signer.py` labels it
+plainly — *"local BENCH key (test only - a real car rejects its signatures)"* — so you can't mistake it for
+the real thing.
 
 When you secure the real credential, replace the key file and the real branch in `sign_with_credential()`
 (where `bench_key` isn't used); nothing else changes.
@@ -99,3 +100,48 @@ prints a **well-formed placeholder** and warns on stderr — a real car rejects 
 is written), but it lets the fake-car tests exercise the whole pipeline. It contains **no secret**. Keep
 your credential in the key file (`~/.bimmhacks/mgu-sign-key.json` or `$BIMMHACKS_MGU_SIGN_KEY`); never
 commit or package it.
+
+## First on-car restore with the real credential — the checklist
+
+The bench key and the fake car prove the plumbing, but the first time you point the **real** credential at a
+**real** head unit is the moment the "no Autel" claim gets tested. Do it on **your own bench car**, on a
+charger, before you ever run it for a client. The goal is to watch the two things the fake car can't prove:
+that the car **accepts the `27 02` signature**, and that the **CAFD identifier comes back** (a flash wipes it
+to `FFFFFFFF`, and only a successful finalise re-registers it).
+
+Wire the credential first: put it in the key file, swap the one `# <-- SWAP` line in
+`sign_with_credential()` to your real signing call, then confirm the plumbing is live off-car:
+
+```sh
+python3 installer/mgu_coding_signer.py              # must say "local signer" (NOT "local BENCH key")
+installer/signer/mgu-sign 2736b0c6c11a554f          # prints a 132-byte payload, exit 0
+```
+
+Then, on the bench car (wired ENET, ignition on, battery charger on):
+
+1. **Connect & identify.** Run the installer, set the VIN / IP, and **Identify car (read-only)** — the chip
+   turns green. This is plain `0x22`; no credential needed.
+2. **Back up the coding FIRST.** Take a coding backup and confirm it captured a real `.ncd`
+   (the backup row shows **full**, not just *info*). Keep this backup — it is your fallback.
+   Read back the current CAFD now (`installer/coding_backup.py` records it) so you have the *before* value.
+3. **Flash / root** the unit as usual. After the flash the CAFD reads `FFFFFFFF` — expected; the coding is
+   wiped. **Do not install the Store yet.**
+4. **Restore the coding with the signer.** Run **Restore** (or let One-click do it). Watch the activity log:
+   - the SecurityAccess exchange (`27 01` → `27 02`) must be **accepted** — a `7F 27 35` (invalidKey) means
+     the signature was rejected: the credential or the swap is wrong, stop and fix it, nothing was written;
+   - the `0x2E` coding writes complete, then the finalise (`31 01 0F01`) runs;
+   - the installer **re-reads the SVK** and reports `cafd_restored`. **This must read true** (and the CAFD
+     must no longer be `FFFFFFFF`) — that is the whole point: the values *and* the identifier are back.
+     If `cafd_restored` is **false** (CLI exit `3`), the values went in but the identifier did not
+     re-register: fall back to coding HU_MGU **by FA (VO)** in E-Sys / BimmerCode this once, and capture the
+     protocol trace so the finalise step can be corrected.
+5. **Full power-cycle.** Shut the car fully down (not just screen-off), let it sleep, wake it. Re-identify and
+   confirm the coding reads back correctly and the CAFD is stable across the cycle.
+6. **Only now install the App Store.** The on-car coding check is the backstop: if the coding isn't truly
+   restored, the Store / renderer install is held — that gate should pass cleanly on a good restore.
+7. **Compare.** The restored CAFD/coding should match your step-2 *before* values. Keep the backup until the
+   car has driven and the coding has proven stable.
+
+If any step fails, you have lost nothing: the saved `.ncd` from step 2 restores with Autel / E-Sys the way
+you did before. Once this passes on your bench car, the same shipped package does it with **no Autel** on
+your machine — and still has no signer at all on a client's.

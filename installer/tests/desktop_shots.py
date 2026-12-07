@@ -15,11 +15,6 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 OUT = os.environ.get('OUT') or os.path.join(REPO, 'installer', 'screenshots')
 os.makedirs(OUT, exist_ok=True)
 W, H = 1020, 940
-# the Wireless Bridge tab is access-gated; for the screenshot we set a known code so the shot shows the
-# tab's controls instead of the lock screen
-import hashlib  # noqa: E402
-BRIDGE_CODE = 'shots'
-os.environ['BIMMHACKS_BRIDGE_CODE_HASH'] = hashlib.sha256(BRIDGE_CODE.encode()).hexdigest()
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(REPO, 'installer'))
 sys.path.insert(0, os.path.join(REPO, 'tools', 'idrive7-8-ssh-root'))
 import bimmhacks_installer as bi  # noqa: E402
@@ -84,21 +79,11 @@ def mainloop(root, *a):
         tabs()[i].event_generate('<Button-1>')
         root.update(); root.update_idletasks()
 
-    def unlock_bridge():
-        ents = all_of(root, lambda c: c.winfo_class() == 'TEntry' and str(c.cget('show')) not in ('', 'None'))
-        if ents:
-            ents[0].delete(0, 'end'); ents[0].insert(0, BRIDGE_CODE)
-        for b in all_of(root, lambda c: c.winfo_class() == 'TButton' and c.cget('text') == 'Unlock'):
-            b.invoke()
-        root.update(); root.update_idletasks()
-
     def run():
-        shot('01-one-click')                # one-click setup + every backup in one list
-        go_tab(1); shot('02-root-access')    # root access + the experimental coding-restore card
+        shot('01-one-click')                 # one-click setup + every backup in one list
+        go_tab(1); shot('02-root-access')    # root access + the coding backup / restore card
         go_tab(2); shot('03-app-store')      # the on-car App Store installer
-        go_tab(3); shot('bridge-locked')     # the access gate testers see before unlocking
-        unlock_bridge(); shot('04-wireless-bridge')  # unlocked: the bridge + developer probes
-        go_tab(4); shot('05-credits')
+        go_tab(3); shot('04-credits')
         print('shots:', len(shots))
         root.destroy()
 
@@ -120,10 +105,9 @@ def finish():
             p = os.path.join(OUT, n)
             subprocess.run(['convert', p, '-colors', '256', '-define', 'png:compression-level=9', p], check=True)
     sheet = os.path.join(OUT, '00-overview.png')
-    tiles = ['01-one-click.png', '02-root-access.png', '03-app-store.png', '04-wireless-bridge.png',
-             '05-credits.png']
+    tiles = ['01-one-click.png', '02-root-access.png', '03-app-store.png', '04-credits.png']
     if shutil.which('montage') and all(t in names for t in tiles):
-        subprocess.run(['montage'] + [os.path.join(OUT, t) for t in tiles] + ['-tile', '3x2', '-geometry',
+        subprocess.run(['montage'] + [os.path.join(OUT, t) for t in tiles] + ['-tile', '2x2', '-geometry',
                        '680x626+8+8', '-background', '#d9dde3', sheet], check=True)
         if shutil.which('convert'):
             subprocess.run(['convert', sheet, '-depth', '8', '-colors', '256', '-define',

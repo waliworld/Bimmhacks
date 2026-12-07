@@ -187,7 +187,7 @@ class ShippedStub(unittest.TestCase):
         payload = binascii.unhexlify(r.stdout.strip())
         self.assertEqual(len(payload), 132)                 # 00 00 00 20 + 128 signature bytes
         self.assertTrue(payload.startswith(b'\x00\x00\x00\x20'))
-        self.assertIn('PLACEHOLDER', r.stderr)              # loud until a real credential is wired in
+        self.assertIn('placeholder', r.stderr.lower())      # a test placeholder until a credential is present
         self.assertIn('no credential', r.stderr)            # no key file -> says so
 
     def test_stub_loads_an_on_machine_credential_file(self):

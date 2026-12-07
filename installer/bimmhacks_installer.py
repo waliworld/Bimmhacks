@@ -34,7 +34,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.30.6'
+VERSION = '1.31.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -48,25 +48,9 @@ SSHROOT_PY = os.path.join(SSHROOT_DIR, 'ssh_enable.py')
 SSHROOT_ENROLL = os.path.join(SSHROOT_DIR, 'data', 'enrollments')
 STORE_DIR = os.environ.get('BIMMHACKS_STORE_DIR') or os.path.join(REPO, 'tools', 'mgu-store')
 STORE_JS = os.path.join(STORE_DIR, 'mgu-install.js')
-BEEM_DIR = os.environ.get('BIMMHACKS_BEEM_DIR') or os.path.join(REPO, 'tools', 'beem-flash')
 MGUCHECK_DIR = os.environ.get('BIMMHACKS_MGUCHECK_DIR') or os.path.join(REPO, 'tools', 'mgu-check')
 MGUCHECK_JS = os.path.join(MGUCHECK_DIR, 'mgu-check.js')
-# The Wireless Bridge tab is experimental and access-gated during testing: the tab is locked until the
-# tester enters the access code the owner gave them. Only the SHA-256 of the code is stored (never the
-# code itself), so reading the source does not reveal it. The owner changes the shared code with
-# `bimmhacks_installer.py bridge-set-code` (it rewrites this line), or overrides it per machine with the
-# BIMMHACKS_BRIDGE_CODE_HASH env var. Default code: "beem-test" - CHANGE IT before you hand builds out.
-BRIDGE_CODE_HASH = 'feed624f9eb3a60c70d8e3a862b29763e381eb0b8814e574209f5ea24579efea'
 ARCHES = ('id7', 'id8-bdc3', 'id8-bcp')
-
-
-def bridge_code_hash():
-    return (os.environ.get('BIMMHACKS_BRIDGE_CODE_HASH') or BRIDGE_CODE_HASH).strip().lower()
-
-
-def bridge_code_ok(code):
-    """True if `code` matches the Wireless Bridge access code (compared by SHA-256; never stored plain)."""
-    return bool(code) and hashlib.sha256(code.strip().encode('utf-8')).hexdigest() == bridge_code_hash()
 CODING_BACKUP_PY = os.path.join(HERE, 'coding_backup.py')
 
 
@@ -979,166 +963,8 @@ def do_store_install(node, ip, key, no_renderer=False, no_uplink=False, log=prin
     log('Afterwards the client installs and updates apps from the car screen - Apps > Store.')
 
 
-# ---- BeeM-Flash wireless bridge: a root helper (tools/beem-flash, MIT, TunedByWali) that lets a phone /
-# xHP reach the car THROUGH the MGU over Wi-Fi, so no ENET cable or paid Wi-Fi-ENET adapter is needed. It
-# installs the same way the MGU's own renderer daemon does: files on /var/opt + a systemd unit. The bridge
-# is OFF by default and consent-gated ON THE CAR; the installer only deploys the helper and runs its
-# read-only probes for testing / development. See tools/beem-flash/docs/BRIDGE.md.
-BEEM_REMOTE = '/var/opt/bimmhacks-beem'        # where the files are staged on the unit before install.sh
 MGUCHECK_REMOTE = '/var/opt/bimmhacks-check'    # where mgu-check.js is staged on the unit before it runs
-BRIDGE_DEFAULT_UID = '12261'                   # the BeeM-Flash app's default uid (car: SETUP > DIAG > P8)
-BEEM_BRIDGE_FILES = ['beem-bridged.js', 'beem-bridged.service', 'install.sh']
-# Read-only diagnostic for a helper that installed but does not answer. Busybox-safe (the unit's shell is
-# not bash): the daemon's own log, whether its process is alive, which control sockets exist, and whether
-# /run is writable at all - a read-only /run is why the /run socket can be missing while the daemon lives.
-BEEM_LOG_CMD = (
-    'echo "== bridge.log (last 120 lines) =="; tail -n 120 /var/opt/beem-bridge/bridge.log 2>/dev/null '
-    '|| echo "(no /var/opt/beem-bridge/bridge.log)"; '
-    'echo; echo "== recorded pid =="; cat /var/opt/beem-bridge/bridge.pid 2>/dev/null || echo "(none)"; '
-    'echo "== beem-bridged processes =="; ps 2>/dev/null | grep beem-bridged | grep -v grep || echo "(not running)"; '
-    'echo "== control sockets =="; ls -l /run/beem-bridge/ 2>&1; ls -l /dev/shm/beem-bridge/ 2>&1; '
-    'echo "== is /run writable? =="; '
-    '(touch /run/.beem-wtest 2>/dev/null && echo "/run is writable" && rm -f /run/.beem-wtest) '
-    '|| echo "/run is NOT writable - the daemon cannot create its /run socket"; '
-    'echo "== systemd unit =="; ls -l /etc/systemd/system/beem-bridged.service 2>&1')
 
-# action -> (subdir under tools/beem-flash, files to copy, base command, intro line)
-BEEM_JOBS = {
-    'probe':     ('beem-bridge', BEEM_BRIDGE_FILES, 'sh install.sh --probe',
-                  'Checking what this head unit can do for the bridge (read-only - changes nothing) ...'),
-    'install':   ('beem-bridge', BEEM_BRIDGE_FILES, 'sh install.sh',
-                  'Installing the BeeM-Flash bridge helper (root service; starts at boot, verifies it answers) ...'),
-    'status':    ('beem-bridge', ['install.sh'], 'sh install.sh --status',
-                  'Asking the running bridge helper for its state ...'),
-    # read-only: the daemon's own log + whether it is alive and which sockets exist. This is what says
-    # WHY a detached helper did not answer (install.sh only ever probes the /run socket).
-    'log':       ('beem-bridge', [], BEEM_LOG_CMD,
-                  'Reading the bridge helper log and runtime state (read-only) ...'),
-    'uninstall': ('beem-bridge', ['uninstall.sh'], 'sh uninstall.sh',
-                  'Removing the BeeM-Flash bridge helper and stopping its access point ...'),
-    'car-probe': ('bridge-probes', ['probe-car.sh'], 'sh probe-car.sh',
-                  'Running the read-only car-side bridge probe (network topology + phone->unit reachability) ...'),
-}
-
-
-def beem_wifi_ifaces(out):
-    """The Wi-Fi interfaces the bridge probe recommends opening (from its "--open-iface a,b" line)."""
-    m = re.search(r'--open-iface\s+([A-Za-z0-9_.,-]+)', out or '')
-    return m.group(1) if m else ''
-
-
-def _beem_install_args(app_uid=None, open_iface=None, channel=None, take_iface=False, no_systemd=False):
-    """Validate and build the install.sh option string (these go into a remote shell command)."""
-    args = ''
-    if app_uid:
-        if not re.match(r'^[0-9]+$', str(app_uid)):
-            raise InstallerError('The app uid must be a number (car: SETUP > DIAG, line P8).')
-        args += ' --app-uid %s' % app_uid
-    if open_iface:
-        if not re.match(r'^[A-Za-z0-9_.,-]+$', open_iface):
-            raise InstallerError('open-iface takes interface names only (e.g. wlan_bridge).')
-        args += ' --open-iface %s' % open_iface
-    if channel:
-        if not re.match(r'^[0-9]+$', str(channel)):
-            raise InstallerError('The Wi-Fi channel must be a number.')
-        args += ' --channel %s' % channel
-    if take_iface:
-        args += ' --take-iface'
-    if no_systemd:
-        args += ' --no-systemd'
-    return args
-
-
-def do_beem(action, ssh, ip, key, log=print, **opts):
-    """Deploy a BeeM-Flash bridge script to the rooted head unit over SSH and run it. 'probe' / 'status' /
-    'car-probe' are read-only; 'install' adds a root service; 'uninstall' removes it. Install options come
-    through **opts (app_uid, open_iface, channel, take_iface, no_systemd). The bridge itself stays OFF
-    until the owner turns it on from the app on the car. -> (exit code, output)."""
-    if action not in BEEM_JOBS:
-        raise InstallerError('Unknown bridge action: %s' % action)
-    subdir, files, cmd, intro = BEEM_JOBS[action]
-    if action == 'install':
-        cmd += _beem_install_args(**opts)
-    if not key or not os.path.isfile(key):
-        raise InstallerError('The car SSH key is needed. Do the root-access step first, or pick the key.')
-    src = os.path.join(BEEM_DIR, subdir)
-    for f in files:
-        if not os.path.isfile(os.path.join(src, f)):
-            raise InstallerError('BeeM-Flash bridge files are missing (expected %s in %s).' % (f, src))
-    car = Car(ssh, ip, key, log=log)
-    try:
-        test_connection(car, log)
-        log(intro)
-        remote = BEEM_REMOTE + '/' + subdir
-        car.run('mkdir -p %s' % remote, echo=False)
-        for f in files:
-            with open(os.path.join(src, f), 'rb') as fh:
-                data = fh.read()
-            code, _ = car.run('cat > %s/%s' % (remote, f), stdin_data=data, echo=False)
-            if code:
-                raise InstallerError('Could not copy %s to the head unit (exit %d).' % (f, code))
-        code, out = car.run('cd %s && %s' % (remote, cmd))
-        if action == 'probe' and ('hostapd: MISSING' in out or 'AP mode supported:       NO' in out
-                                  or 'iw: MISSING' in out):
-            log('')
-            log('NOTE: this head unit cannot host its OWN Wi-Fi network - hostapd / iw are missing (or the')
-            log('radio has no AP mode). "WI-FI: OWN" will not come up on this car, however the helper is')
-            log('installed. The bridge still works on a network the car is ALREADY on: install with the')
-            log('"open car-Wi-Fi iface" field set to the car\'s Wi-Fi interface (wlan_bridge above), then')
-            log('join that network from the phone - or join the car to your phone\'s hotspot instead.')
-            log('Read the "firewall (read-only)" lines above: the head unit filters its Wi-Fi with an')
-            log('allow-list, so if the bridge ports read BLOCKED, that open-iface install is what opens')
-            log('them (from BeeM-Flash v2.30 this works on nftables units, where it used to do nothing).')
-        if action == 'car-probe' and 'Phase B' in out and '>>> REACHED' not in out:
-            log('')
-            log('RESULT: the phone never reached the head unit - in EITHER phase. Phase B had a temporary')
-            log('accept rule in place, so the firewall is NOT what is stopping it, and the test listener')
-            log('bound fine (it would have said otherwise). That means the wireless path itself carries')
-            log('nothing - client isolation on that Wi-Fi is the leading explanation.')
-            log('Before settling on that, do the cheap check: install with "wifi" in the "open car-Wi-Fi')
-            log('iface" field. From BeeM-Flash v2.31 the install reads the car\'s firewall properly and')
-            log('says outright if the bridge ports are dropped - the earlier "accepted" reading was wrong.')
-            log('If the tool still cannot connect after that, it is the wireless path. What does work')
-            log('then: join the CAR to an ordinary Wi-Fi router / travel router with client')
-            log('(AP) isolation turned OFF, put the tool on that same network, and point it at the car\'s')
-            log('address on that interface. Re-run this probe there to confirm before trusting it.')
-            log('Also check the phone stayed on that Wi-Fi - iOS drops to cellular when it says')
-            log('"No Internet Connection", and then nothing reaches 172.x at all.')
-        if action == 'car-probe' and re.search(r'6801\s+NOT listening', out):
-            log('')
-            log('NOTE: the car\'s BeeM-Flash APP is not listening on TCP 6801 (HSFZ/ENET) - that is the port')
-            log('MHD, E-Sys and ISTA use, so they cannot connect even when the network path is fine (DoIP')
-            log('13400 is up). Update the BeeM-Flash app ON THE CAR (Apps > Store) to v2.30.0 or newer and')
-            log('turn BRIDGE: ON, then run this probe again. The helper here cannot provide that listener.')
-        if action == 'install':
-            why = []
-            if 'firewall DROPS the bridge ports' in out:
-                log('')
-                log('NOTE: the car\'s own firewall is DROPPING the bridge ports on Wi-Fi - MHD / E-Sys /')
-                log('ISTA cannot reach the car until that is opened. Put "wifi" in the "open car-Wi-Fi')
-                log('iface" field and install again (that covers the car\'s Wi-Fi and a phone hotspot).')
-            if 'no hostapd/iw' in out and not opts.get('open_iface'):
-                log('')
-                log('NOTE: this unit cannot host its own Wi-Fi AND you installed with an empty "open car-Wi-Fi')
-                log('iface" field, so no firewall ports were opened - the helper is not doing anything here yet.')
-                log('Run "Check unit (AP probe)" (it fills that field in for you), then install again.')
-            if ('read-only /etc' in out or '/etc is read-only' in out
-                    or 'NOT started at boot' in out):
-                why.append('/etc is read-only on this unit, so no boot service could be written. The helper '
-                           'runs now (transient or background) but will NOT start again after a head-unit '
-                           'restart - re-run this install after one.')
-            if 'NOT answering' in out:
-                why.append('The helper started but did not answer on its control socket. Press "Bridge log" '
-                           'to read its own log - that says why.')
-            if code:
-                raise InstallerError('The bridge helper install did not finish (exit %d).%s'
-                                     % (code, ('\n- ' + '\n- '.join(why)) if why
-                                        else ' See the log above.'))
-            for w in why:
-                log('NOTE: ' + w)
-        return code, out
-    finally:
-        car.close()
 
 
 def do_mgu_check(ssh, ip, key, log=print):
@@ -1170,33 +996,6 @@ def do_mgu_check(ssh, ip, key, log=print):
     finally:
         car.close()
 
-
-def set_bridge_code(log=print):
-    """Change the shared Wireless Bridge access code: prompt for a new code and rewrite BRIDGE_CODE_HASH
-    in this file (only the SHA-256 is stored). The owner runs this, then rebuilds the client package so the
-    chosen testers' builds carry the new code."""
-    import getpass
-    try:
-        code = getpass.getpass('New Wireless Bridge access code: ')
-        again = getpass.getpass('Repeat it: ')
-    except (EOFError, KeyboardInterrupt):
-        raise InstallerError('Cancelled; nothing changed.')
-    code = code.strip()
-    if not code or code != again.strip():
-        raise InstallerError('The codes were empty or did not match; nothing changed.')
-    h = hashlib.sha256(code.encode('utf-8')).hexdigest()
-    src_path = os.path.abspath(__file__)
-    with open(src_path, encoding='utf-8') as f:
-        src = f.read()
-    new, n = re.subn(r"^BRIDGE_CODE_HASH = '[0-9a-f]{64}'",
-                     "BRIDGE_CODE_HASH = '%s'" % h, src, count=1, flags=re.M)
-    if n != 1:
-        raise InstallerError('Could not find the BRIDGE_CODE_HASH line to update in %s.' % src_path)
-    with open(src_path, 'w', encoding='utf-8') as f:
-        f.write(new)
-    log('Wireless Bridge access code updated (stored as a SHA-256 hash).')
-    log('Rebuild the package so your testers get it:  python3 installer/make_client_package.py --pc')
-    log('Give the new code only to the testers you intend to let in.')
 
 
 # ---- extra app sources installed through the Store (idrive-apps, and our own apps) --------------
@@ -1416,15 +1215,16 @@ def do_pid_capture(path, log=print, out_dir=None):
 
 # ----------------------------------------------------------------------------- window
 
-# One light surface, one ink, one accent. No dark bars: the window reads like a well-made form.
-BG = '#f3f4f6'            # window
+# One light surface, one ink, one restrained accent. No dark bars, no gradients: it reads like a
+# plain, well-made desktop utility.
+BG = '#f1f2f4'            # window
 PANEL = '#ffffff'         # cards, header, console
-LINE = '#e2e5ea'          # hairlines
-INK = '#1b1f27'           # text
-MUTED = '#6b7280'         # secondary text
-ACCENT = '#1c5fd6'        # the one accent (buttons, active tab, brand mark)
-ACCENT_DK = '#154aa8'
-ACCENT_SOFT = '#e9f0fd'
+LINE = '#dcdfe4'          # hairlines
+INK = '#1d2026'           # text
+MUTED = '#656b74'         # secondary text
+ACCENT = '#2b5278'        # the one accent (buttons, active tab) - a calm steel blue, not a bright SaaS blue
+ACCENT_DK = '#213f5c'
+ACCENT_SOFT = '#e9eef3'
 DANGER = '#b42318'
 DANGER_SOFT = '#fdecea'
 DANGER_LINE = '#f2c4bd'
@@ -1442,7 +1242,6 @@ CREDITS = [
     ('idrive-apps (cluster / HUD maps)', 'Robert Nisipeanu & contributors - GPL-3.0'),
     ('car-apps (iDrive 8 apps & tools)', 'IterioDev - PolyForm Strict 1.0.0'),
     ('RideTube (unofficial YouTube client)', 'JustAnotherPU - GPL-3.0'),
-    ('BeeM-Flash wireless bridge', 'TunedByWali - MIT'),
     ('Doom engine (doomgeneric) + Freedoom', 'id Software lineage / Freedoom - GPL-2.0'),
 ]
 
@@ -1681,7 +1480,12 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
                     # the Store's coding check reads an in-memory copy that only refreshes on a restart
                     log('Restarting the head unit so it picks up the restored coding ...')
                     do_restart_head_unit(ip, key, log=log)
-                do_store_install(node, ip, key, log=log, restart=True, ssh=ssh or find_ssh())
+                # install the FULL Store exactly like the manual "Install App Store" step: the renderer and
+                # the uplink too, honouring the same saved preferences (both on by default).
+                cfg = load_config()
+                do_store_install(node, ip, key, no_renderer=cfg.get('no_renderer', False),
+                                 no_uplink=cfg.get('no_uplink', False), log=log, restart=True,
+                                 ssh=ssh or find_ssh())
             except InstallerError as e:
                 stop('store', e)
             mark('store', 'done', 'open Apps > Store on the car')
@@ -1723,7 +1527,7 @@ def run_gui():
     st.configure('Muted.TLabel', background=PANEL, foreground=MUTED)
     st.configure('Small.TLabel', background=PANEL, foreground=MUTED, font=font(9))
     st.configure('Title.TLabel', background=PANEL, foreground=INK, font=font(13, 'bold'))
-    st.configure('Kicker.TLabel', background=PANEL, foreground=MUTED, font=font(8, 'bold'))
+    st.configure('Kicker.TLabel', background=PANEL, foreground=MUTED, font=font(10, 'bold'))
     st.configure('Warn.TLabel', background=WARN_SOFT, foreground=WARN)
     st.configure('TCheckbutton', background=PANEL, foreground=INK, focuscolor=PANEL)
     st.map('TCheckbutton', background=[('active', PANEL)])
@@ -1750,11 +1554,10 @@ def run_gui():
     head.pack(fill='x')
     hi = tk.Frame(head, bg=PANEL)
     hi.pack(fill='x', padx=22, pady=(14, 12))
-    tk.Frame(hi, bg=ACCENT, width=10, height=10).pack(side='left', pady=(5, 0))
-    tk.Label(hi, text='Bimmhacks', bg=PANEL, fg=INK, font=font(15, 'bold')).pack(side='left', padx=(10, 12))
-    tk.Frame(hi, bg=LINE, width=1, height=20).pack(side='left', pady=(3, 0))
-    tk.Label(hi, text='One-click  ·  Root access  ·  Backup & restore  ·  App Store  ·  BMW iDrive 7 and 8', bg=PANEL, fg=MUTED, font=font(10)).pack(side='left', padx=(12, 0), pady=(3, 0))
-    tk.Label(hi, text='by Mr. Wali', bg=PANEL, fg=ACCENT, font=font(10, 'bold')).pack(side='right', pady=(3, 0))
+    tk.Label(hi, text='Bimmhacks', bg=PANEL, fg=INK, font=font(15, 'bold')).pack(side='left')
+    tk.Frame(hi, bg=LINE, width=1, height=20).pack(side='left', padx=12, pady=(3, 0))
+    tk.Label(hi, text='MGU tool for BMW iDrive 7 and 8', bg=PANEL, fg=MUTED, font=font(10)).pack(side='left', pady=(3, 0))
+    tk.Label(hi, text='by Mr. Wali', bg=PANEL, fg=MUTED, font=font(10)).pack(side='right', pady=(3, 0))
     tk.Frame(root, bg=LINE, height=1).pack(fill='x')
 
     body = tk.Frame(root, bg=BG)
@@ -1779,10 +1582,12 @@ def run_gui():
         return left, right
 
     def kicker(parent, text):
-        ttk.Label(parent, text=text.upper(), style='Kicker.TLabel').pack(anchor='w', padx=18, pady=(12, 0))
+        # Section eyebrow labels removed: plain titles lead each card, which reads less like a
+        # generated landing page. A small spacer keeps the title off the card's top edge.
+        tk.Frame(parent, bg=PANEL, height=6).pack(fill='x')
 
     def title(parent, text):
-        ttk.Label(parent, text=text, style='Title.TLabel').pack(anchor='w', padx=18, pady=(2, 2))
+        ttk.Label(parent, text=text, style='Title.TLabel').pack(anchor='w', padx=18, pady=(10, 4))
 
     def para(parent, text, muted=True, wrap=860):
         ttk.Label(parent, text=text, style='Muted.TLabel' if muted else 'TLabel', justify='left', wraplength=wrap).pack(anchor='w', padx=18, pady=(2, 2))
@@ -1823,7 +1628,7 @@ def run_gui():
     conn = card(body, pady=(16, 10))
     ch = tk.Frame(conn, bg=PANEL)
     ch.pack(fill='x', padx=18, pady=(12, 0))
-    ttk.Label(ch, text='CAR', style='Kicker.TLabel').pack(side='left')
+    ttk.Label(ch, text='Car', style='Kicker.TLabel').pack(side='left')
     chip = tk.Label(ch, text='Not checked', bg=CHIP_BG, fg=MUTED, font=font(9), padx=9, pady=2)
     chip.pack(side='right')
     grid = tk.Frame(conn, bg=PANEL)
@@ -2453,117 +2258,7 @@ def run_gui():
     orr3 = row(c2b, pady=(0, 12))
     button(orr3, 'How to publish an app', lambda: _open_path(APP_GUIDE))
 
-    # ======================================================= 3. Wireless bridge (BeeM-Flash)
-    p4 = section('Wireless Bridge')
-    # access gate (testing): the tab is locked until the tester enters the owner's access code
-    gate = tk.Frame(p4, bg=BG)
-    gate.pack(fill='x')
-    bridge_body = tk.Frame(p4, bg=BG)          # the real content, shown only after unlock
-    gcard = card(gate, pady=(10, 10))
-    kicker(gcard, 'Experimental  ·  testers only')
-    title(gcard, 'Access-controlled during testing')
-    para(gcard, 'The wireless bridge is experimental and limited to the testers the owner has invited. Enter the '
-                'access code you were given to open this section. It stays locked until testing is done.', wrap=560)
-    code_var = tk.StringVar()
-    grow = row(gcard, pady=(10, 10))
-    ent = ttk.Entry(grow, textvariable=code_var, show='•', width=26)
-    ent.pack(side='left', padx=4)
-
-    def unlock(*_):
-        if bridge_code_ok(code_var.get()):
-            code_var.set('')
-            gate.pack_forget()
-            bridge_body.pack(fill='x')
-        else:
-            code_var.set('')
-            messagebox.showerror('Wireless bridge', 'That access code is not correct.')
-            ent.focus_set()
-    button(grow, 'Unlock', unlock, style='Accent.TButton')
-    ent.bind('<Return>', unlock)
-
-    l4, r4c = two_up(bridge_body, (3, 2))
-    c4 = card(l4, pady=(0, 10), padx=(22, 6))
-    kicker(c4, 'Experimental  ·  v2.28  ·  needs root')
-    title(c4, 'BeeM-Flash bridge helper')
-    para(c4, 'A root helper so a phone or xHP can reach the car THROUGH the MGU over Wi-Fi - no ENET cable '
-             'or paid Wi-Fi-ENET adapter. It gives the app\'s bridge its own Wi-Fi network on demand and installs '
-             'like the head unit\'s renderer daemon: a service on /var/opt that starts at boot.', wrap=470)
-    notice(c4, 'Experimental, for your own car. The helper never talks to the car - the app does, and every '
-               'request is approved on the car\'s screen. The bridge is OFF until you turn it on from the app '
-               '(CONNECT > WIRELESS BRIDGE > BRIDGE: ON, then WI-FI: OWN). Root access must be done first.', wrap=470)
-
-    bridge_uid = tk.StringVar(value=cfg.get('bridge_uid', BRIDGE_DEFAULT_UID))
-    bridge_take = tk.BooleanVar(value=False)
-    bridge_openif = tk.StringVar(value='')
-    bridge_chan = tk.StringVar(value='')
-    uidrow = row(c4, pady=(10, 0))
-    tk.Label(uidrow, text='App uid', bg=PANEL, fg=INK, font=font(10)).pack(side='left', padx=(4, 6))
-    ttk.Entry(uidrow, textvariable=bridge_uid, width=10).pack(side='left')
-    ttk.Label(uidrow, text='on the car: SETUP > DIAG, line P8  (default 12261)', style='Small.TLabel').pack(side='left', padx=8)
-
-    def on_bridge(action, done, confirm=None):
-        _, key, ip, _ = conn_values()
-        if confirm and not messagebox.askokcancel('Wireless bridge', confirm % ip):
-            return
-        opts = {}
-        if action == 'install':
-            save_config(dict(load_config(), bridge_uid=bridge_uid.get().strip()))
-            opts = dict(app_uid=bridge_uid.get().strip() or None, open_iface=bridge_openif.get().strip() or None,
-                        channel=bridge_chan.get().strip() or None, take_iface=bridge_take.get())
-        def w():
-            code, out = do_beem(action, need_ssh(), ip, key, log=log, **opts)
-            if action == 'probe':
-                ifs = beem_wifi_ifaces(out)
-                if ifs and not bridge_openif.get().strip():
-                    ui_set(bridge_openif, 'wifi')
-                    log('Filled "open car-Wi-Fi iface" with "wifi" (every Wi-Fi interface - here %s). '
-                        'Install again to open the bridge ports there.' % ifs)
-        start(w, done)
-
-    br1 = row(c4, pady=(10, 4))
-    button(br1, 'Check unit (AP probe)', lambda: on_bridge(
-        'probe', 'AP probe done - see the activity log for what this unit can do.'))
-    button(br1, 'Install bridge helper', lambda: on_bridge(
-        'install', 'Bridge helper installed. On the car: BeeM-Flash > CONNECT > WIRELESS BRIDGE > BRIDGE: ON.',
-        confirm='Install the BeeM-Flash bridge helper on the car at %s (app uid from the field above)?\n\nIt adds '
-                'a root service that can give the app its own Wi-Fi network. The bridge stays OFF until you turn '
-                'it on from the app. Experimental; your own vehicle.'), style='Accent.TButton')
-    br2 = row(c4, pady=(0, 4))
-    button(br2, 'Status', lambda: on_bridge('status', 'Bridge helper status - see the activity log.'))
-    button(br2, 'Bridge log', lambda: on_bridge(
-        'log', 'Bridge helper log read - see the activity log for why it did not answer.'))
-    br2b = row(c4, pady=(0, 4))
-    button(br2b, 'Remove bridge helper', lambda: on_bridge(
-        'uninstall', 'Bridge helper removed and the access point stopped.',
-        confirm='Remove the BeeM-Flash bridge helper from the car at %s and stop its access point?'),
-        style='Danger.TButton')
-
-    advrow = row(c4, pady=(8, 0))
-    ttk.Checkbutton(advrow, text='Take over Wi-Fi radio (car Wi-Fi / CarPlay drop)', variable=bridge_take).pack(side='left', padx=4)
-    adv2 = row(c4, pady=(2, 12))
-    tk.Label(adv2, text='Advanced:', bg=PANEL, fg=MUTED, font=font(9)).pack(side='left', padx=(4, 6))
-    tk.Label(adv2, text='open car-Wi-Fi iface', bg=PANEL, fg=MUTED, font=font(9)).pack(side='left')
-    ttk.Entry(adv2, textvariable=bridge_openif, width=12).pack(side='left', padx=(4, 10))
-    tk.Label(adv2, text='channel', bg=PANEL, fg=MUTED, font=font(9)).pack(side='left')
-    ttk.Entry(adv2, textvariable=bridge_chan, width=5).pack(side='left', padx=4)
-
-    # ---- right: developer probes -----------------------------------------------------------------
-    c4b = card(r4c, pady=(0, 10), padx=(6, 22))
-    kicker(c4b, 'Testing  ·  development')
-    title(c4b, 'Probes & guides')
-    para(c4b, 'Read-only probes for building the bridge out: they map the unit\'s network and test whether a '
-              'phone on the hotspot can reach a listener on the head unit. They send nothing to the car.', wrap=320)
-    br3 = row(c4b, pady=(10, 4))
-    button(br3, 'Car probe (network + reach)', lambda: on_bridge(
-        'car-probe', 'Car probe finished - see the activity log for the P2 / P3 results.',
-        confirm='Run the read-only car-side bridge probe on %s?\n\nIt reports the unit\'s network and opens a '
-                'short-lived listener (about a minute) for a phone-reachability test. It sends nothing to the car.'))
-    br4 = row(c4b, pady=(0, 2))
-    button(br4, 'Install guide', lambda: _open_path(os.path.join(BEEM_DIR, 'beem-bridge', 'INSTALL.md')))
-    br5 = row(c4b, pady=(0, 12))
-    button(br5, 'Bridge design & status', lambda: _open_path(os.path.join(BEEM_DIR, 'docs', 'BRIDGE.md')))
-
-    # ======================================================= 4. Credits
+    # ======================================================= 3. Credits
     p3 = section('Credits')
     c3 = card(p3, pady=(10, 10))
     kicker(c3, 'Credits & licences')
@@ -2586,8 +2281,8 @@ def run_gui():
     act = card(body, fill='both', expand=True, pady=(6, 8))
     ah = tk.Frame(act, bg=PANEL)
     ah.pack(fill='x', padx=18, pady=(10, 4))
-    ttk.Label(ah, text='ACTIVITY', style='Kicker.TLabel').pack(side='left')
-    logbox = tk.Text(act, height=8, bg=PANEL, fg=INK, insertbackground=INK, relief='flat', bd=0, wrap='word',
+    ttk.Label(ah, text='Activity log', style='Kicker.TLabel').pack(side='left')
+    logbox = tk.Text(act, height=14, bg=PANEL, fg=INK, insertbackground=INK, relief='flat', bd=0, wrap='word',
                      font=(MONO, 9), padx=4, pady=2, highlightthickness=0)
     sb = ttk.Scrollbar(act, command=logbox.yview)
     logbox.configure(yscrollcommand=sb.set)
@@ -2678,8 +2373,6 @@ def main(argv=None):
                              'detect-vin', 'base-identity',
                              'backup-coding', 'preflight-coding', 'verify-coding', 'restore-coding',
                              'test', 'store-install', 'restart-head-unit', 'mgu-check',
-                             'bridge-probe', 'bridge-install', 'bridge-status', 'bridge-log', 'bridge-uninstall', 'bridge-car-probe',
-                             'bridge-set-code',
                              'install-ridetube', 'install-idrive-apps', 'install-car-apps', 'install-our-apps',
                              'usb-repo', 'pid-capture', 'full-setup', 'list-backups'])
     ap.add_argument('--key', help='root SSH private key (id_rsa from the root-access step)')
@@ -2714,11 +2407,6 @@ def main(argv=None):
     ap.add_argument('--no-store', action='store_true', help='full-setup: do not install the App Store')
     ap.add_argument('--yes-flash', action='store_true',
                     help='full-setup: I accept that the flash wipes the coding and the Digital Key pairings')
-    ap.add_argument('--app-uid', help='bridge-install: the BeeM-Flash app uid (car SETUP > DIAG, P8; default 12261)')
-    ap.add_argument('--open-iface', help='bridge-install: also open the bridge ports on these interfaces (e.g. wlan_bridge)')
-    ap.add_argument('--channel', help='bridge-install: fix the Wi-Fi channel (default: follow the car\'s Wi-Fi)')
-    ap.add_argument('--take-iface', action='store_true', help='bridge-install: allow taking over the Wi-Fi radio (car Wi-Fi / CarPlay drop)')
-    ap.add_argument('--no-systemd', action='store_true', help='bridge-install: start detached instead of as a systemd service')
     a = ap.parse_args(argv)
 
     def log(m):
@@ -2792,9 +2480,6 @@ def main(argv=None):
                 ap.error('--capture <file> is needed')
             do_pid_capture(cap, log=log, out_dir=a.out)
             return
-        if a.action == 'bridge-set-code':
-            set_bridge_code(log=log)
-            return
 
         if a.action == 'usb-repo':
             node = find_node()
@@ -2828,15 +2513,6 @@ def main(argv=None):
             if not a.key:
                 ap.error('--key is needed (do the root-access step first)')
             do_mgu_check(ssh, a.ip or ip_from_key(a.key) or DEFAULT_IP, a.key, log=log)
-            return
-        if a.action in ('bridge-probe', 'bridge-install', 'bridge-status', 'bridge-log', 'bridge-uninstall', 'bridge-car-probe'):
-            if not a.key:
-                ap.error('--key is needed (do the root-access step first)')
-            beem_action = {'bridge-probe': 'probe', 'bridge-install': 'install', 'bridge-status': 'status', 'bridge-log': 'log',
-                           'bridge-uninstall': 'uninstall', 'bridge-car-probe': 'car-probe'}[a.action]
-            opts = dict(app_uid=a.app_uid, open_iface=a.open_iface, channel=a.channel,
-                        take_iface=a.take_iface, no_systemd=a.no_systemd) if beem_action == 'install' else {}
-            do_beem(beem_action, ssh, a.ip or ip_from_key(a.key) or DEFAULT_IP, a.key, log=log, **opts)
             return
         if a.action in ('install-idrive-apps', 'install-car-apps', 'install-ridetube', 'install-our-apps'):
             if not a.key and not a.stage:

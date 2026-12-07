@@ -172,7 +172,15 @@ def self_test(log=print):
             'For a personal build, put your credential at %s; or point installer/mgu-coding-signer.json at '
             'your signing service.' % local_key_path())
         return False
-    kind = _conf().get('type') or ('local (%s)' % local_key_path())
+    kind = _conf().get('type')
+    if not kind and _auto_conf():
+        kind = 'local signer'
+        try:
+            with open(local_key_path(), encoding='utf-8') as f:
+                if (json.load(f) or {}).get('type') == 'bench':
+                    kind = 'local BENCH key (test only - a real car rejects its signatures)'
+        except (OSError, ValueError):
+            pass
     log('Coding signer configured: %s (contacted only when a write actually runs).' % kind)
     return True
 

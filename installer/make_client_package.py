@@ -44,6 +44,9 @@ SKIP_DIRS = {'.git', '.github', '__pycache__', 'node_modules', 'dist', 'coding-b
              'pocket-store', 'screenshots'}
 SKIP_PATHS = {# tests and their fake car are for developers, not clients
               'installer/tests',
+              # the standalone BeeM-Flash wireless bridge is not wired into the installer and does
+              # not ship with the client app
+              'tools/beem-flash',
               # the SSH-root tool keeps the shared flash assets (data/assets, needed) but never
               # client-specific keys or logs
               'tools/idrive7-8-ssh-root/data/enrollments', 'tools/idrive7-8-ssh-root/data/logs'}

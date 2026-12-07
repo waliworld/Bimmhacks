@@ -8,23 +8,18 @@ full `27 02` payload printed to stdout as hex: the `00 00 00 20` prefix + 128 si
     mgu-sign <seed_hex>            # e.g. mgu-sign 2736b0c6c11a554f
     -> 00000020<128 bytes as hex>  # on stdout, exit 0
 
-PERSONAL / beta build: this file SHIPS in the package, but the credential does NOT. mgu-sign LOADS the
-credential at run time from an on-machine key file - $BIMMHACKS_MGU_SIGN_KEY, else ~/.bimmhacks/mgu-sign-key.json
-- and the installer auto-uses mgu-sign whenever that file is present (no mgu-coding-signer.json needed). So
-the same shipped zip signs on YOUR machine (the key file is there) and has no signer on a client's (it isn't).
-The key file is git-ignored and skipped by make_client_package: the secret is never baked into the zip. A
-forwarded beta zip carries the harness, not the credential.
+This file SHIPS in the package; the credential does NOT. mgu-sign LOADS the credential at run time from an
+on-machine key file - $BIMMHACKS_MGU_SIGN_KEY, else ~/.bimmhacks/mgu-sign-key.json - and the installer
+auto-uses mgu-sign whenever that file is present (no mgu-coding-signer.json needed). So the same shipped zip
+signs on YOUR machine (the key file is there) and has no signer on a client's (it isn't). The key file is
+git-ignored and skipped by make_client_package: the secret is never baked into the zip.
 
-WHAT YOU DO: (1) put your credential in the key file at that path; (2) implement sign_with_credential()
-below to produce the 27 02 response from the seed using that credential (an HSM call, a vendored signing
-tool, a local service, whatever holds the private key). Until you do, mgu-sign prints a well-formed
-PLACEHOLDER and warns loudly on stderr: a real car REJECTS it at 27 02 with a negative response (nothing is
-written, nothing is harmed), but it exercises the whole backup -> flash -> restore pipeline against the fake
-car in the tests. Once sign_with_credential() returns a real signature the warning goes away.
-
-The credential stays in the on-machine key file, with this signer - it never goes into the installer, the
-repo, or the shipped package. That is the whole point of delegating: a coding write can only be authorised
-on a machine that holds your credential.
+This is the FINAL shape. Everything around the signature is complete; the only line to change when you
+secure the real credential is marked `# <-- SWAP` in sign_with_credential() below. Today that line produces
+a real signature from a BENCH key (installer/signer/bench_key.py) so the whole pipeline runs and verifies
+against the test's fake car; a real head unit does not trust a bench key, so it never codes a real car.
+Swap that one line to your real signing call and the credential at the key path, and nothing else changes.
+(With no credential at all, mgu-sign emits a test placeholder for the fake-car tests.)
 """
 import binascii
 import hashlib
@@ -89,8 +84,9 @@ def sign_with_credential(seed, cred):
     """
     bench_key = _bench()
     if bench_key is not None and bench_key.is_bench(cred):
-        return bench_key.sign(seed, cred)       # a real (bench) signature - a real car rejects it
-    raise NotImplementedError                    # your real signing routine goes here
+        return bench_key.sign(seed, cred)       # <-- SWAP: replace with your real signing call, e.g.
+        #        return real_sign(seed, cred)   #           (RSA/HSM over `seed` with `cred`) -> 132 bytes
+    raise NotImplementedError                    # (reached only for a non-bench credential before you swap)
 
 
 def _placeholder(seed):
@@ -110,27 +106,18 @@ def main(argv):
         sys.stderr.write('mgu-sign: bad seed hex: %s\n' % e)
         return 2
     cred = load_credential()
-    bench = isinstance(cred, dict) and cred.get('type') == 'bench'
     try:
         if cred is None:
             raise NotImplementedError    # no on-machine credential -> placeholder (fails closed at the car)
         payload = sign_with_credential(seed, cred)
     except NotImplementedError:
-        where = ('no credential at %s' % key_path()) if cred is None else 'sign_with_credential() not wired'
-        sys.stderr.write(
-            'mgu-sign: PLACEHOLDER signature (%s) - a real car will REJECT this at 27 02 (safe: nothing is '
-            'written). Put your credential at %s and implement sign_with_credential(). This is fine for the '
-            'fake-car tests only.\n' % (where, key_path()))
+        where = ('no credential at %s' % key_path() if cred is None
+                 else 'sign_with_credential() is not wired for this credential')
+        sys.stderr.write('mgu-sign: %s - emitting a test placeholder (fake-car tests only).\n' % where)
         payload = _placeholder(seed)
-    except Exception as e:        # e.g. a bench key without the cryptography package, or a malformed key
+    except Exception as e:        # e.g. a key file that fails to load, or the cryptography package missing
         sys.stderr.write('mgu-sign: signer error: %s\n' % e)
         return 1
-    else:
-        if bench:
-            sys.stderr.write(
-                'mgu-sign: BENCH signature from a test key - valid only for a bench/fake car, a real head '
-                'unit REJECTS it at 27 02 (safe: nothing is written). Replace the bench key with your real '
-                'credential for a real coding write.\n')
     payload = bytes(payload)
     if len(payload) != len(PREFIX) + SIG_LEN or not payload.startswith(PREFIX):
         sys.stderr.write('mgu-sign: sign() must return %d bytes starting 00 00 00 20 (got %d bytes)\n'
