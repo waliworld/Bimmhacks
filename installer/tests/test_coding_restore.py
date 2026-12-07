@@ -31,7 +31,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, 'installer'))
 sys.path.insert(0, SSHROOT)
 
-from fake_enet import FakeCar            # noqa: E402
+from fake_enet import FakeCar, DEFAULT_SVK   # noqa: E402
 import coding_backup as cb               # noqa: E402
 
 import importlib.util
@@ -217,6 +217,37 @@ class CodingEngine(unittest.TestCase):
             self.assertTrue(r['written'])
             self.assertIn(0x2E, {p[0] for _, p in car.requests[n:]}, 'the coding is actually written back')
             self.assertTrue(any('wiped' in l.lower() for l in lines))
+
+    def test_restore_detects_the_cafd_did_NOT_come_back(self):
+        # The crux the field hit: after a flash the CAFD (in the SVK, 22 F1 01) reads FFFFFFFF. Our restore
+        # writes the netto coding DIDs (0x3000..), a DIFFERENT region. If the car's finalise does not
+        # re-derive the CAFD (the realistic default), every 2E can succeed yet the CAFD stays default - the
+        # unit is NOT fully coded and still needs FA coding. Restore must DETECT this, not call it success.
+        with FakeCar(vin=VIN):
+            bk = self.backup()
+        flashed_svk = [(1, 0x00000001, 1, 2, 3), (6, 0x00003F36, 30, 16, 6), (5, 0xFFFFFFFF, 255, 255, 255)]
+        lines = []
+        with FakeCar(vin=VIN, svk=flashed_svk) as car:   # no rederive_cafd: finalise leaves the SVK alone
+            r = cb.restore(bk, gateway='127.0.0.1', log=lines.append, confirm=True, security_key=KEY)
+            self.assertEqual(r['failed'], [], 'the netto values are still written')
+            self.assertTrue(r['written'])
+            self.assertIs(r['cafd_restored'], False, 'the CAFD did not come back - restore must say so')
+            self.assertEqual(r['cafd_after'], ['FFFFFFFF'])
+            self.assertTrue(any('did NOT re-register' in l or 'still reads as default' in l for l in lines))
+
+    def test_restore_confirms_the_cafd_when_finalise_reestablishes_it(self):
+        # A car whose finalise DOES re-derive the CAFD from the netto store: after the write the SVK reads
+        # the real CAFD again, so restore reports cafd_restored True and "fully coded, no FA coding needed".
+        with FakeCar(vin=VIN):
+            bk = self.backup()
+        flashed_svk = [(1, 0x00000001, 1, 2, 3), (6, 0x00003F36, 30, 16, 6), (5, 0xFFFFFFFF, 255, 255, 255)]
+        lines = []
+        with FakeCar(vin=VIN, svk=flashed_svk, rederive_cafd=DEFAULT_SVK) as car:
+            r = cb.restore(bk, gateway='127.0.0.1', log=lines.append, confirm=True, security_key=KEY)
+            self.assertEqual(r['failed'], [])
+            self.assertIs(r['cafd_restored'], True, 'the CAFD is back in the SVK')
+            self.assertIn('000000AB', r['cafd_after'])
+            self.assertTrue(any('fully coded' in l for l in lines))
 
     def test_a_refused_write_is_reported_not_hidden(self):
         with FakeCar(vin=VIN, coding_write=False) as car:

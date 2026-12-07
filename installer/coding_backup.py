@@ -65,6 +65,14 @@ MAX_NCD_BYTES = 64 * 1024          # a sane cap per block; a real NCD is a few h
 # signed token, so writing coding needs a key provider (or an external tool that holds the credential -
 # E-Sys / BimmerUtility / Autel). Reading (the backup) needs no key; the .ncd it writes is restorable by
 # those tools. A coding-protocol.json next to this file can override per-car values for other ECUs.
+#
+# CAFD vs the netto store (verified from diag.py): the CAFD *identifier* lives in the SVK, read with
+# 22 F1 01 - a DIFFERENT region from the coding DIDs (0x3000..) this 2E writes. A flash resets the SVK's
+# CAFD to FFFFFFFF. Writing the netto DIDs restores the coding VALUES; it only re-establishes the CAFD if
+# the 0F01 finalise re-derives it (unverified on-car). So write_coding re-reads the SVK after finalise and
+# reports cafd_after, and restore() reports cafd_restored: when the values write but the CAFD stays default,
+# the unit still needs the CAFD set by FA coding (E-Sys / BimmerCode) or a tool that does the FA/SVT step -
+# which is exactly what an Autel restore does. The App Store is held until the CAFD is actually back.
 
 CODING_PROTOCOL_PATH = os.environ.get('BIMMHACKS_CODING_PROTOCOL') or os.path.join(HERE, 'coding-protocol.json')
 CODING_DID_START = 0x3000          # first coding DID on HU_MGU (block i = START + i)
@@ -183,6 +191,17 @@ class CodingProtocol(object):
             else:
                 report['written'].append('0x%04X' % did)
         self._uds(b'\x31\x01' + self._did_bytes(FINALISE_ROUTINE))         # finalise / validate
+        # Read the SVK back NOW (link still up, before the 11 01 reset) to see whether the CAFD identifier
+        # was actually re-established. The CAFD lives in the SVK (22 F1 01), a DIFFERENT region from the
+        # coding DIDs we just wrote (0x3000..), so a positive 2E on every DID does NOT prove the CAFD is
+        # back - only that the netto coding VALUES are. If finalise did not re-derive the CAFD, it still
+        # reads default/FFFFFFFF and the unit needs the CAFD set by FA coding (the exact post-flash step).
+        try:
+            live = self.diag.read_svk(self.client)
+            report['cafd_after'] = sorted({r.version_hex() for r in live.records if r.name == 'CAFD'})
+        except Exception as e:
+            report['cafd_after'] = None
+            self.log('  (could not re-read the SVK/CAFD after the write: %s)' % e)
         if short_vin:
             self._uds(b'\x2E' + self._did_bytes(SHORT_VIN_DID) + short_vin.encode('ascii')[:7])
         self._uds(b'\x11\x01')                                             # ECU hard reset
@@ -539,7 +558,7 @@ def restore(backup, gateway='auto', mgu_ip=None, log=print, dry_run=False, confi
     client, gw, _ = _open_client(gateway, mgu_ip, backup.get('vin'), log)
     report = {'written': [], 'failed': [], 'dry_run': dry_run}
     try:
-        _match_gate(backup, client, log)
+        cafd_before = _match_gate(backup, client, log)
         log('Backup matches this car (VIN; a wiped/default CAFD after a flash is expected) - %d coding DIDs.'
             % len(did_data))
         if dry_run:
@@ -552,6 +571,15 @@ def restore(backup, gateway='auto', mgu_ip=None, log=print, dry_run=False, confi
         short_vin = (backup.get('vin') or '')[-7:] or None
         r = proto.write_coding(did_data, short_vin=short_vin)    # raises before any write if no key provider
         report['written'], report['failed'] = r['written'], r['failed']
+        # Did the CAFD identifier itself come back? The netto writes above restore the coding VALUES; the
+        # CAFD lives in the SVK (a separate region) and only returns if finalise re-derived it. Read it back.
+        want_cafd = {c['version'] for c in backup.get('cafd', []) if not _is_wiped_cafd(c.get('version'))}
+        cafd_after = r.get('cafd_after')
+        after_real = {v for v in (cafd_after or []) if not _is_wiped_cafd(v)}
+        report['cafd_before'] = sorted(cafd_before or [])
+        report['cafd_after'] = sorted(cafd_after or [])
+        report['cafd_restored'] = (None if cafd_after is None
+                                   else bool(after_real & want_cafd) or (bool(after_real) and not want_cafd))
     finally:
         try:
             client.close()
@@ -560,8 +588,18 @@ def restore(backup, gateway='auto', mgu_ip=None, log=print, dry_run=False, confi
     if report['failed']:
         log('RESTORE INCOMPLETE: %d DID(s) were refused - finish with Autel / E-Sys from the saved .ncd.'
             % len(report['failed']))
+    elif report.get('cafd_restored') is False:
+        log('Coding VALUES were written, but the CAFD identifier still reads as default/FFFFFFFF (%s): the netto '
+            'write did NOT re-register the CAFD. This unit needs the CAFD set by FA coding (E-Sys / BimmerCode) or '
+            'an external tool that does the FA/SVT step - the App Store is held until the CAFD is back.'
+            % (', '.join('CAFD_' + v for v in report['cafd_after']) or 'absent'))
+    elif report.get('cafd_restored') is None:
+        log('Coding restore wrote every DID positively, but the CAFD could not be re-read to confirm it is '
+            're-established - verify the SVK (22 F1 01) before relying on the App Store.')
     else:
-        log('Coding restore complete: every DID was written positively.')
+        log('Coding restore complete: every DID was written positively AND the CAFD identifier is re-established '
+            '(%s) - the unit is fully coded, no FA coding needed.'
+            % (', '.join('CAFD_' + v for v in report['cafd_after']) or 'confirmed'))
     return report
 
 
@@ -639,7 +677,11 @@ def main(argv=None):
             r = verify(bk, gateway=a.gateway, mgu_ip=a.mgu_ip, log=log)
             return 0 if not r['different'] and not r['unreadable'] else 1
         r = restore(bk, gateway=a.gateway, mgu_ip=a.mgu_ip, log=log, dry_run=a.dry_run, confirm=a.confirm_restore)
-        return 1 if r['failed'] else 0
+        if r['failed']:
+            return 1
+        if r.get('cafd_restored') is False:
+            return 3     # coding VALUES written, but the CAFD identifier did not come back (needs FA/SVT)
+        return 0
     except CodingError as e:
         print('ERROR: ' + str(e), file=sys.stderr, flush=True)
         return 2

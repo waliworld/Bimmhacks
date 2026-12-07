@@ -134,6 +134,14 @@ E-Sys / BimmerCode.
 > saved `.ncd` is still the exact record of your pre-flash coding (use it to **Verify**, or once the CAFD is
 > back). The dependable routes on a freshly-flashed unit are the **coding signer** (writes it over the wire)
 > or **code-by-FA** (rebuilds the CAFD, then codes).
+>
+> **Values vs. the CAFD — what the signer does.** The CAFD identifier lives in the unit's **SVK**, a region
+> *separate* from the coding data the write touches. The signer write restores the coding **values**; whether
+> it also re-registers the **CAFD** depends on the unit. So after a signer restore the tool **reads the SVK
+> back** and reports it: if the CAFD is re-established, you're **fully coded, no Autel, no FA**; if the values
+> wrote but the CAFD still reads `FFFFFFFF`, the tool **says so and holds the App Store**, and you set the CAFD
+> by **code-by-FA** (or an external tool that does the FA/SVT step — which is what an Autel restore does). An
+> Autel backup→restore worked for you precisely because the Autel re-registers the CAFD as part of its restore.
 
 - **Verify coding** — read-only. Reads the car and compares each coding DID to the backup. Writes nothing.
 - **Dry run** — shows what a restore *would* write, DID by DID. Writes nothing, needs no signer.
@@ -141,7 +149,8 @@ E-Sys / BimmerCode.
   and refuses a different unit; a **wiped/default CAFD** (what a flash leaves — `FFFFFFFF`) is **expected and
   allowed**, because that is exactly when you restore. It **writes only the exact DIDs it read**. With a
   coding signer configured it completes with no Autel; without it, it **stops safely having written nothing** at
-  SecurityAccess, and you restore the `.ncd` with Autel / E-Sys.
+  SecurityAccess, and you restore the `.ncd` with Autel / E-Sys. After the write it **re-reads the SVK** and
+  tells you whether the **CAFD** actually came back — if only the values wrote, it says to set the CAFD by FA.
 
 > **The coding signer.** BMW gates a coding write behind SecurityAccess (`27 02`): the car sends an 8-byte
 > **seed** and demands a ~132-byte **signature** over it (`00 00 00 20` + 128 bytes). That is a cryptographic

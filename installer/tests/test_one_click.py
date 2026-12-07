@@ -123,6 +123,25 @@ class FullSetup(Harness):
         self.assertTrue(dict(self.calls)['store']['restart'])
         self.assertIn('DONE', str(r))
 
+    def test_store_is_held_when_the_signer_writes_values_but_the_cafd_does_not_return(self):
+        # a signer IS configured and writes the coding VALUES, but the CAFD identifier does not come back
+        # (do_restore_coding returns 3). The unit is not fully coded, so the Store must be HELD - and the
+        # restore step is marked partial (not 'done'), so no restart and no Store install happen.
+        real = bi.coding_signer_configured
+        bi.coding_signer_configured = lambda: True
+        self.addCleanup(setattr, bi, 'coding_signer_configured', real)
+
+        def rc3(*a, **k):
+            self.calls.append(('restore', k))
+            return 3
+        bi.do_restore_coding = rc3
+        r = bi.do_full_setup(self.lines.append, VIN, 'id8-bdc3', ['backup', 'flash', 'restore', 'store'])
+        self.assertEqual(self.order(), ['backup', 'flash', 'restore'],
+                         'the CAFD did not return -> no restart, no Store')
+        self.assertIn('CAFD', str(r))
+        self.assertIn('by FA', str(r))
+        self.assertIn('TO DO', str(r))
+
     def test_store_is_held_when_there_is_no_coding_data_to_restore(self):
         # versions-only backup AND a flash: the flash wipes the coding and we have no .ncd to write back,
         # so the Store must NOT install onto default coding - it is held until HU_MGU is coded by FA.

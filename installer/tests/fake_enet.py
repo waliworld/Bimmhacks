@@ -70,10 +70,14 @@ class FakeCar:
 
     def __init__(self, vin='WBA12345678901234', svk=None, dtcs=None, mgu_ip='169.254.36.47',
                  host='127.0.0.1', tcp_port=6801, udp_port=6811, ssh_port=None, debug_on=True,
-                 coding_write=True, coding_store=None):
+                 coding_write=True, coding_store=None, rederive_cafd=None):
         self.vin = vin
         self.coding_store = dict(self.CODING_STORE if coding_store is None else coding_store)
         self.svk = DEFAULT_SVK if svk is None else svk
+        # If set to an SVK list, the finalise routine (31 01 0F01) swaps self.svk to it - modelling a car
+        # whose finalise RE-DERIVES the CAFD from the netto store. Default None: finalise does NOT touch the
+        # SVK (the realistic separate-region behaviour), so a wiped CAFD stays wiped after a netto write.
+        self.rederive_cafd = rederive_cafd
         self.dtcs = [('480A01', 0x09)] if dtcs is None else list(dtcs)
         self.debug_on = debug_on                  # the B7F8E5 DTC is reported while this is on
         self.coding_write = coding_write          # False: the unit refuses coding writes (NRC 0x33)
@@ -181,6 +185,8 @@ class FakeCar:
                 return bytes((0x6E, payload[1], payload[2]))
             return bytes((0x7F, 0x2E, 0x31))                  # requestOutOfRange
         if payload[:4] == b'\x31\x01\x0F\x01':                # finalise / validate coding
+            if self.rederive_cafd is not None:                # a car whose finalise re-registers the CAFD
+                self.svk = self.rederive_cafd
             return b'\x71\x01\x0F\x01'
         if sid == 0x11 and len(payload) >= 2:                 # ECUReset
             return bytes((0x51, payload[1]))

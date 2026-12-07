@@ -34,7 +34,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.30.3'
+VERSION = '1.30.4'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -741,6 +741,13 @@ def do_restore_coding(log, backup_json, ip=None, gateway='auto', arch='id7', dry
         raise InstallerError('Coding was not written: no coding signer is configured for the SecurityAccess the '
                              'write needs (see the log above). Point installer/mgu-coding-signer.json at your '
                              'signing service, or restore the saved .ncd with Autel / E-Sys.')
+    if code == 3:
+        # the coding VALUES were written, but the CAFD identifier (in the SVK) did not come back: the netto
+        # write alone did not re-register it. This is NOT a clean restore - the car needs the CAFD set by FA
+        # coding. Return 3 (not an exception) so the caller can hold the Store and guide to FA coding.
+        log('NOTE: the coding values were written, but the CAFD identifier did not re-establish (see the log '
+            'above). Code HU_MGU by FA (VO) in E-Sys / BimmerCode to set the CAFD, or use an external tool.')
+        return 3
     if code:
         raise InstallerError('The coding restore did not complete cleanly (see the log above). Finish it with '
                              'E-Sys / Autel from the saved .ncd files before relying on the car.')
@@ -1604,11 +1611,22 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
             mark('restore', 'done', os.path.basename(bj) + ' (external tool)')
         elif bj and ncd_confirmed and coding_signer_configured():
             # a coding signer is configured -> we write the coding back for real (0x2E), no Autel
+            rc = 0
             try:
-                do_restore_coding(log, bj, gateway=gateway, arch=arch or 'id7', confirm=True)
+                rc = do_restore_coding(log, bj, gateway=gateway, arch=arch or 'id7', confirm=True)
             except InstallerError as e:
                 stop('restore', e)
-            mark('restore', 'done', os.path.basename(bj) + ' (signer)')
+            if rc == 3:
+                # the signer wrote the coding VALUES, but the CAFD identifier did not come back: the car is
+                # NOT fully coded. Mark partial so the Store is held (restore_done stays False) and guide to FA.
+                mark('restore', 'manual', os.path.basename(bj) + ' - coding VALUES written, but the CAFD identifier '
+                     'did not re-establish; code HU_MGU by FA (VO) to set the CAFD, then run the App Store step')
+                log('The signer wrote the coding values, but the CAFD identifier (SVK) still reads default: the')
+                log('netto write did not re-register it. Code HU_MGU BY FA (vehicle order) in E-Sys / BimmerCode')
+                log('to set the CAFD, then fully power-cycle and run the App Store step. (An external coding tool')
+                log('that does the FA/SVT step would also re-establish it from here.)')
+            else:
+                mark('restore', 'done', os.path.basename(bj) + ' (signer)')
         elif bj and ncd_any:
             mark('restore', 'manual', 'coding saved as a real .ncd (%s) - the flash wiped the CAFD, so code '
                  'HU_MGU by FA (VO) in E-Sys / BimmerCode, or configure a coding signer / external tool to '
