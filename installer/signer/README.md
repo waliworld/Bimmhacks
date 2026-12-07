@@ -17,32 +17,50 @@ A coding write can therefore only be authorised through your signer — a free c
 self-code. The car itself rejects a bad signature with a UDS negative response, so a mis-configured
 signer can never write.
 
-## Set it up (local command signer)
+## Personal / beta build (recommended — zero config, nothing secret in the zip)
 
-1. Copy the sample config and point it at the stub with an **absolute** path:
+`installer/signer/mgu-sign` **ships in the package**, but your credential does **not**. mgu-sign loads it
+at run time from an **on-machine key file**, and the installer auto-uses mgu-sign whenever that file is
+present — so the *same shipped zip* signs on **your** machine and has **no signer** on a client's.
+
+1. Put your credential in the key file (git-ignored, never packaged):
 
    ```sh
-   cp installer/mgu-coding-signer.sample.json installer/mgu-coding-signer.json
-   # edit "command" to the absolute path of installer/signer/mgu-sign
+   mkdir -p ~/.bimmhacks
+   # write your key material to ~/.bimmhacks/mgu-sign-key.json
+   # (or set BIMMHACKS_MGU_SIGN_KEY to wherever you keep it)
    ```
 
-   `installer/mgu-coding-signer.json` is **git-ignored** and is **not** included in the shipped package.
-
-2. Wire your real signer into `installer/signer/mgu-sign` — replace the body of `sign()` with the call
-   to whatever already produces the `27 02` response offline on your coding laptop (an HSM call, a
-   vendored signing tool, a local service — whatever holds the private credential). It must return the
-   **full 132-byte payload**: `00 00 00 20` + 128 signature bytes.
+2. Implement `sign_with_credential(seed, cred)` in `installer/signer/mgu-sign` — produce the `27 02`
+   response from the seed using `cred` (the loaded key). Return the **full 132-byte payload**:
+   `00 00 00 20` + 128 signature bytes. Do **not** hardcode the credential here; keep it in the key file.
 
 3. Check it:
 
    ```sh
-   python3 installer/mgu_coding_signer.py          # "Coding signer configured: type=command"
-   installer/signer/mgu-sign 2736b0c6c11a554f       # prints the 132-byte payload as hex
+   python3 installer/mgu_coding_signer.py              # "Coding signer configured: local (…/mgu-sign-key.json)"
+   installer/signer/mgu-sign 2736b0c6c11a554f           # prints the 132-byte payload as hex
    ```
 
-Once configured, **Restore** and **One-click** write the coding back with no Autel. Without a signer, the
-write stops safely at SecurityAccess (nothing is written) and you restore the saved `.ncd` with
-Autel / E-Sys / BimmerUtility.
+That's it — **Restore** and **One-click** now write the coding back with no Autel, on your machine only.
+A client who gets the same package has no key file, so the signer is simply absent and they fall back to
+Autel / E-Sys. **Why not bake the key into the zip?** A beta zip gets forwarded, and anyone who runs the
+client can extract an embedded secret — so an embedded credential = free signing for everyone. Keeping it
+in the on-machine key file is the only way "personal only" actually holds.
+
+## Alternative: explicit config (local command or your signing service)
+
+Instead of the on-machine key file you can point `installer/mgu-coding-signer.json` (git-ignored, not
+packaged) at a `command` signer, or at your team's **http** signing service so the credential never leaves
+your server:
+
+```sh
+cp installer/mgu-coding-signer.sample.json installer/mgu-coding-signer.json
+# command: absolute path to installer/signer/mgu-sign, or http: your signing service URL + auth
+```
+
+Without any signer, the write stops safely at SecurityAccess (nothing is written) and you restore the
+saved `.ncd` with Autel / E-Sys / BimmerUtility.
 
 ## The contract
 
@@ -57,7 +75,9 @@ The payload is the bytes sent **after** `27 02`: `00 00 00 20` followed by the 1
 
 ## The stub
 
-`installer/signer/mgu-sign` is a reference stub with a clearly-marked `sign()` TODO. Until you wire a real
-credential in, it prints a **well-formed placeholder** and warns on stderr — a real car rejects it at
-`27 02` (safe: nothing is written), but it lets the fake-car tests exercise the whole pipeline. It
-contains **no secret**. Keep your credential on this machine with the signer; never commit it.
+`installer/signer/mgu-sign` is a reference stub with a clearly-marked `sign_with_credential()` TODO and a
+`load_credential()` that reads your on-machine key file. Until you wire the real signing routine in, it
+prints a **well-formed placeholder** and warns on stderr — a real car rejects it at `27 02` (safe: nothing
+is written), but it lets the fake-car tests exercise the whole pipeline. It contains **no secret**. Keep
+your credential in the key file (`~/.bimmhacks/mgu-sign-key.json` or `$BIMMHACKS_MGU_SIGN_KEY`); never
+commit or package it.

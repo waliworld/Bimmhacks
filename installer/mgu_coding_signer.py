@@ -17,7 +17,13 @@ and a coding write can only be authorised through you (customers cannot self-cod
 signer for your own cars. The car itself rejects a bad signature with a UDS negative response, so a
 mis-configured signer can never write.
 
-Configure in `mgu-coding-signer.json` next to this file (git-ignored), or $BIMMHACKS_CODING_SIGNER:
+PERSONAL / beta build (zero config): drop your credential at ~/.bimmhacks/mgu-sign-key.json (or point
+$BIMMHACKS_MGU_SIGN_KEY at it) and the bundled installer/signer/mgu-sign is used automatically - the signer
+"ships in the package" and just works on YOUR machine, while the SAME package on a client's machine (no key
+file) has no signer and falls back to Autel / manual. The credential stays in that key file, which is
+git-ignored and never packaged - it is never baked into the zip.
+
+Or configure in `mgu-coding-signer.json` next to this file (git-ignored), or $BIMMHACKS_CODING_SIGNER:
 
   Local command (a signer binary / wrapper on the coding laptop):
     { "type": "command",
@@ -41,6 +47,7 @@ import binascii
 import json
 import os
 import subprocess
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -52,6 +59,33 @@ class CodingSignerError(Exception):
 def signer_conf_path():
     """Where the (git-ignored) signer config lives: $BIMMHACKS_CODING_SIGNER or mgu-coding-signer.json."""
     return os.environ.get('BIMMHACKS_CODING_SIGNER') or os.path.join(HERE, 'mgu-coding-signer.json')
+
+
+def local_key_path():
+    """The on-machine signing credential for a PERSONAL / beta build: $BIMMHACKS_MGU_SIGN_KEY, else
+    ~/.bimmhacks/mgu-sign-key.json. This file holds the credential; its mere PRESENCE is what makes a
+    personal build sign. It lives OUTSIDE the installer tree and is NEVER committed or packaged (git-ignored,
+    skipped by make_client_package), so the same shipped package signs on your machine and has no signer on a
+    client's - the secret is never in the zip."""
+    return os.environ.get('BIMMHACKS_MGU_SIGN_KEY') or os.path.join(
+        os.path.expanduser('~'), '.bimmhacks', 'mgu-sign-key.json')
+
+
+def bundled_signer():
+    """The reference local signer shipped in the package (installer/signer/mgu-sign). It holds no secret -
+    it LOADS the credential from local_key_path() at run time."""
+    return os.path.join(HERE, 'signer', 'mgu-sign')
+
+
+def _auto_conf():
+    """Zero-config 'command' signer for a personal build whose credential is on THIS machine: the bundled
+    mgu-sign + a credential at local_key_path(). None otherwise (a client build has no signer and falls back
+    to Autel / manual). This is what lets the signer 'ship in the package' for personal use without the
+    secret shipping too - the harness ships, the key stays on the machine."""
+    if os.path.isfile(local_key_path()) and os.path.isfile(bundled_signer()):
+        return {'type': 'command', 'command': [sys.executable, bundled_signer(), '{seed_hex}'],
+                'encoding': 'hex', 'timeout': 30}
+    return None
 
 
 def _conf():
@@ -71,7 +105,7 @@ def is_available():
         return bool(c.get('command'))
     if t == 'http':
         return bool(c.get('url'))
-    return False
+    return _auto_conf() is not None     # a personal build with its credential on this machine
 
 
 def _decode(raw, encoding):
@@ -118,6 +152,8 @@ def sign_seed(seed):
     """seed: bytes (8 bytes on HU_MGU). -> the bytes to send after `27 02` (full payload incl. prefix).
     Delegates to the configured signer; raises CodingSignerError if none is configured or it fails."""
     c = _conf()
+    if not c.get('type'):
+        c = _auto_conf() or c          # personal build: bundled mgu-sign + on-machine credential
     seed_hex = binascii.hexlify(bytes(seed)).decode()
     if c.get('type') == 'command':
         return _sign_command(c, seed_hex)
@@ -125,16 +161,19 @@ def sign_seed(seed):
         return _sign_http(c, seed_hex)
     raise CodingSignerError(
         'No coding signer is configured, so a coding WRITE is not possible from this tool. Point '
-        'installer/mgu-coding-signer.json at your signing service (or a local signer), or restore the '
-        'saved .ncd with Autel / E-Sys / BimmerUtility. Reading / backing up coding needs no signer.')
+        'installer/mgu-coding-signer.json at your signing service (or a local signer), put your personal '
+        'credential at %s, or restore the saved .ncd with Autel / E-Sys / BimmerUtility. Reading / backing '
+        'up coding needs no signer.' % local_key_path())
 
 
 def self_test(log=print):
     if not is_available():
         log('No coding signer configured. Coding WRITES are disabled; backup/read still works. '
-            'See installer/mgu_coding_signer.py to point it at your signer.')
+            'For a personal build, put your credential at %s; or point installer/mgu-coding-signer.json at '
+            'your signing service.' % local_key_path())
         return False
-    log('Coding signer configured: type=%s (contacted only when a write actually runs).' % _conf().get('type'))
+    kind = _conf().get('type') or ('local (%s)' % local_key_path())
+    log('Coding signer configured: %s (contacted only when a write actually runs).' % kind)
     return True
 
 

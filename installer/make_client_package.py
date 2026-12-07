@@ -51,7 +51,8 @@ SKIP_EXT = ('.mgu', '.tgz', '.pyc', '.log')
 # never ship a client's generated SSH key, nor a configured coding signer / external tool (each points at
 # a credential), whatever folder it is in - only the .sample.json files ship
 SKIP_NAMES = {'id_rsa', 'id_rsa.pub', 'id_rsa.ppk', 'id_rsa.pkcs1.pem', 'id_rsa.pkcs8.pem',
-              'mgu-coding-signer.json', 'mgu-coding-key.json', 'mgu-coding-tool.json'}
+              'mgu-coding-signer.json', 'mgu-coding-key.json', 'mgu-coding-tool.json',
+              'mgu-sign-key.json', 'mgu-sign-key.bin'}      # the personal signing credential - NEVER ship it
 EXECUTABLE = ('.sh', '.command', 'mgu-renderd', 'mgu-sign', 'mgu-code-tool')
 
 

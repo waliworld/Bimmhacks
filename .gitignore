@@ -29,3 +29,10 @@ installer/mgu-coding-tool.json
 mgu-coding-signer.json
 mgu-coding-key.json
 mgu-coding-tool.json
+
+# personal signing credential (never commit / never package)
+installer/mgu-sign-key.json
+installer/signer/mgu-sign-key.json
+mgu-sign-key.json
+mgu-sign-key.bin
+.bimmhacks/

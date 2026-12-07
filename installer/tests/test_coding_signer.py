@@ -67,12 +67,23 @@ class SignerSlot(unittest.TestCase):
         self._env = os.environ.get('BIMMHACKS_CODING_SIGNER')
         os.environ['BIMMHACKS_CODING_SIGNER'] = self.conf
         self.addCleanup(self._restore_env)
+        # pin the personal-credential path to a NONEXISTENT file so auto-detect stays off unless a test
+        # opts in (otherwise a real ~/.bimmhacks/mgu-sign-key.json on the dev box could flip is_available).
+        self._keyenv = os.environ.get('BIMMHACKS_MGU_SIGN_KEY')
+        os.environ['BIMMHACKS_MGU_SIGN_KEY'] = os.path.join(self.d, 'no-key.json')
+        self.addCleanup(self._restore_keyenv)
 
     def _restore_env(self):
         if self._env is None:
             os.environ.pop('BIMMHACKS_CODING_SIGNER', None)
         else:
             os.environ['BIMMHACKS_CODING_SIGNER'] = self._env
+
+    def _restore_keyenv(self):
+        if self._keyenv is None:
+            os.environ.pop('BIMMHACKS_MGU_SIGN_KEY', None)
+        else:
+            os.environ['BIMMHACKS_MGU_SIGN_KEY'] = self._keyenv
 
     def write_command_signer(self):
         with open(self.conf, 'w') as f:
@@ -94,6 +105,27 @@ class SignerSlot(unittest.TestCase):
         prov = cb.default_security_key()
         self.assertTrue(callable(prov))
         self.assertEqual(prov(seed).hex(), expected_payload(seed.hex()))
+
+    def test_personal_build_auto_signs_when_a_local_key_is_present(self):
+        # the "ships in the package for personal use" path: NO mgu-coding-signer.json, but a credential file
+        # on this machine -> the bundled installer/signer/mgu-sign is auto-used. (It has no real signing
+        # routine wired here, so it emits a well-formed placeholder - a real car would reject it; what this
+        # proves is the AUTO-WIRING: harness ships, key on machine -> signer active, no config needed.)
+        keyf = os.path.join(self.d, 'mgu-sign-key.json')
+        with open(keyf, 'w') as f:
+            json.dump({'demo': True}, f)
+        os.environ['BIMMHACKS_MGU_SIGN_KEY'] = keyf        # the on-machine credential is present now
+        self.assertTrue(sg.is_available(), 'a personal build with its key on the machine has a signer')
+        payload = sg.sign_seed(b'\x27\x36\xb0\xc6\xc1\x1a\x55\x4f')
+        self.assertEqual(len(payload), 132)
+        self.assertTrue(payload.startswith(b'\x00\x00\x00\x20'))
+
+    def test_client_build_has_no_signer_without_a_local_key(self):
+        # the SAME package on a client's machine: no config, no credential file -> no signer, clean fallback
+        self.assertFalse(sg.is_available())
+        with self.assertRaises(sg.CodingSignerError):
+            sg.sign_seed(b'\x01\x02\x03\x04\x05\x06\x07\x08')
+        self.assertIsNone(cb.default_security_key())
 
     def test_a_signer_type_without_its_field_is_unavailable(self):
         with open(self.conf, 'w') as f:
@@ -138,16 +170,38 @@ class ShippedStub(unittest.TestCase):
         self.addCleanup(lambda: (os.environ.__setitem__('BIMMHACKS_CODING_SIGNER', self._env)
                                  if self._env is not None
                                  else os.environ.pop('BIMMHACKS_CODING_SIGNER', None)))
+        self._keyenv = os.environ.get('BIMMHACKS_MGU_SIGN_KEY')
+        os.environ['BIMMHACKS_MGU_SIGN_KEY'] = os.path.join(self.d, 'no-key.json')   # no credential by default
+        self.addCleanup(lambda: (os.environ.__setitem__('BIMMHACKS_MGU_SIGN_KEY', self._keyenv)
+                                 if self._keyenv is not None
+                                 else os.environ.pop('BIMMHACKS_MGU_SIGN_KEY', None)))
+
+    def _run_stub(self, seed_hex='2736b0c6c11a554f'):
+        import subprocess
+        return subprocess.run([sys.executable, self.STUB, seed_hex],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
 
     def test_stub_prints_a_well_formed_132_byte_payload(self):
-        import subprocess
-        r = subprocess.run([sys.executable, self.STUB, '2736b0c6c11a554f'],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        r = self._run_stub()
         self.assertEqual(r.returncode, 0, r.stderr)
         payload = binascii.unhexlify(r.stdout.strip())
         self.assertEqual(len(payload), 132)                 # 00 00 00 20 + 128 signature bytes
         self.assertTrue(payload.startswith(b'\x00\x00\x00\x20'))
         self.assertIn('PLACEHOLDER', r.stderr)              # loud until a real credential is wired in
+        self.assertIn('no credential', r.stderr)            # no key file -> says so
+
+    def test_stub_loads_an_on_machine_credential_file(self):
+        # with a credential file present the stub LOADS it (the real signing routine is still the operator's
+        # TODO, so it still placeholders - but the message shows it found the key, not "no credential").
+        keyf = os.path.join(self.d, 'key.json')
+        with open(keyf, 'w') as f:
+            f.write('{"demo": true}')
+        os.environ['BIMMHACKS_MGU_SIGN_KEY'] = keyf
+        r = self._run_stub()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(binascii.unhexlify(r.stdout.strip())), 132)
+        self.assertIn('not wired', r.stderr)                # key found, sign_with_credential() still TODO
+        self.assertNotIn('no credential', r.stderr)
 
     def test_stub_rejects_a_bad_seed(self):
         import subprocess
