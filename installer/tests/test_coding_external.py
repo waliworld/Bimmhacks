@@ -127,7 +127,7 @@ class OneClickCascade(unittest.TestCase):
         bi.do_restart_head_unit = lambda *a, **k: None
         bi.do_store_install = lambda *a, **k: None
         bi.find_node = lambda: 'node'; bi.find_ssh = lambda: 'ssh'
-        bi.ip_from_key = lambda k: '169.254.26.51'; bi.newest_enrolled_key = lambda vin=None: key
+        bi.ip_from_key = lambda k: '169.254.26.51'; bi.newest_enrolled_key = lambda vin=None, strict=False: key
         bi.do_restore_coding = lambda log, bj, **k: self.ran.append('signer')
         bi.do_restore_coding_external = lambda log, bj, ncd, **k: self.ran.append('external')
         # the backup .txt is expected next to the .json

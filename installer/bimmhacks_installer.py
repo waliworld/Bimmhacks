@@ -34,7 +34,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.30.1'
+VERSION = '1.30.2'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -300,8 +300,12 @@ def ensure_cryptography(log, install=True):
     log("'cryptography' installed.")
 
 
-def newest_enrolled_key(vin=None):
-    """Newest data/enrollments/<VIN>/id_rsa written by the SSH-root tool (preferring a given VIN)."""
+def newest_enrolled_key(vin=None, strict=False):
+    """Newest data/enrollments/<VIN>/id_rsa written by the SSH-root tool.
+
+    With a VIN, returns THAT car's key. strict=True returns None if the VIN has no key (used when the key
+    must belong to the car in front of us - never silently reuse a different car's key). strict=False keeps
+    the old convenience fallback to the newest key of any car when the VIN has none."""
     best, best_mtime = None, -1
     if not os.path.isdir(SSHROOT_ENROLL):
         return None
@@ -314,7 +318,7 @@ def newest_enrolled_key(vin=None):
         m = os.path.getmtime(key)
         if m > best_mtime:
             best, best_mtime = key, m
-    if best is None and vin:            # asked for a VIN with no key: fall back to any
+    if best is None and vin and not strict:    # asked for a VIN with no key: fall back to any
         return newest_enrolled_key(None)
     return best
 
@@ -1637,10 +1641,12 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
             log('a coding signer / external tool / Autel / E-Sys (or code HU_MGU by FA), do a FULL power cycle,')
             log('then run the App Store step.')
         else:
-            key = state['key'] or newest_enrolled_key(vin)
+            # use THIS car's key (from the flash just done, or its own enrollment) - never another car's
+            key = state['key'] or newest_enrolled_key(vin, strict=True)
             ip = state['ip'] or (ip_from_key(key) if key else None) or DEFAULT_IP
             if not key:
-                stop('store', InstallerError('No car SSH key found - the car must be rooted first.'))
+                stop('store', InstallerError('No SSH key for VIN %s - root this car first (the key from another '
+                                             'car will not work).' % (vin or '?')))
             try:
                 if node is None:
                     node = find_node()
@@ -1822,6 +1828,19 @@ def run_gui():
     bb.grid(row=1, column=4, sticky='w', padx=(0, 18))
     buttons.append(bb)
     field(grid, 'IP address', ip_var, width=22, r=2, c=0)
+
+    def refresh_key_ip_for_vin(vin):
+        """When the car changes, point the Root SSH key + IP at THAT car's enrollment - never leave the
+        previous car's key in the field (the classic 'it installed to the last car' bug). If this car has
+        no key yet (not rooted from this machine), clear the field so a stale key is never reused; the
+        flash step fills it in when it enrolls the car."""
+        k = newest_enrolled_key(vin, strict=True) if vin else None
+        if k:
+            ui_set(key_var, k)
+            ui_set(ip_var, ip_from_key(k) or DEFAULT_IP)
+        else:
+            ui_set(key_var, '')
+            ui_set(ip_var, DEFAULT_IP)
     ttk.Label(grid, text='ENET default 169.254.36.47  ·  root access fills this in', style='Small.TLabel').grid(
         row=2, column=2, columnspan=3, sticky='w', padx=(18, 0))
     grid.columnconfigure(1, weight=1)
@@ -1867,9 +1886,22 @@ def run_gui():
                          ip=ip_var.get().strip(), arch=arch_var.get()))
 
     def conn_values():
+        vin = vin_var.get().strip().upper()
+        key = key_var.get().strip().strip('"')
+        ip = ip_var.get().strip()
+        # Guard against the "installed to the last car" bug: if a VIN is set and the key still points at a
+        # DIFFERENT car's enrollment folder (not a key the user Browsed to elsewhere), switch to this car's
+        # own key + IP. A custom key path outside the enrollments folder is left untouched.
+        if vin:
+            own = newest_enrolled_key(vin, strict=True)
+            in_enroll = os.path.abspath(key).startswith(os.path.abspath(SSHROOT_ENROLL) + os.sep) if key else False
+            if own and (not key or (in_enroll and os.path.basename(os.path.dirname(key)).upper() != vin)):
+                key = own
+                ip = ip_from_key(own) or ip or DEFAULT_IP
+                key_var.set(key)
+                ip_var.set(ip)
         save()
-        return (vin_var.get().strip().upper(), key_var.get().strip().strip('"'),
-                ip_var.get().strip(), arch_var.get() or None)
+        return (vin, key, ip, arch_var.get() or None)
 
     def need_ssh():
         s = find_ssh()
@@ -1930,6 +1962,7 @@ def run_gui():
             v, fam, level, pick = identify_car(log)
             if v:
                 ui_set(vin_var, v)
+                refresh_key_ip_for_vin(v)    # point the key + IP at THIS car, not the last one
             if pick:
                 ui_set(arch_var, pick)
             if not (v or fam):
@@ -2116,6 +2149,7 @@ def run_gui():
             v = detect_vin(log, ip=ip or None)
             if v:
                 ui_set(vin_var, v)
+                refresh_key_ip_for_vin(v)    # point the key + IP at THIS car, not the last one
                 log('Detected VIN: ' + v)
             else:
                 log('VIN not detected. Is the ENET cable in and the car awake?')

@@ -82,7 +82,7 @@ class Harness(unittest.TestCase):
         bi.find_node = lambda: 'node'
         bi.find_ssh = lambda: 'ssh'
         bi.ip_from_key = lambda k: '169.254.26.51'
-        bi.newest_enrolled_key = lambda vin=None: key
+        bi.newest_enrolled_key = lambda vin=None, strict=False: key
 
     def order(self):
         return [n for n, _ in self.calls]
@@ -188,6 +188,39 @@ class BackupList(unittest.TestCase):
         text = bi.one_click_summary([('backup', 'done', 'x'), ('flash', 'failed', 'y'), ('store', 'skipped', '')])
         self.assertIn('DONE    Back up coding - x', text)
         self.assertIn('FAILED  Flash + enable SSH - y', text)
+
+
+class EnrolledKeyPerCar(unittest.TestCase):
+    """newest_enrolled_key must give THIS car's key - never silently reuse another car's (the 'installed
+    to the last car' bug). strict=True returns None when the VIN has no key of its own."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix='enroll-')
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self._real = bi.SSHROOT_ENROLL
+        bi.SSHROOT_ENROLL = self.d
+        self.addCleanup(lambda: setattr(bi, 'SSHROOT_ENROLL', self._real))
+
+    def enroll(self, vin):
+        d = os.path.join(self.d, vin)
+        os.makedirs(d, exist_ok=True)
+        write(os.path.join(d, 'id_rsa'), 'k-%s' % vin)
+        return os.path.join(d, 'id_rsa')
+
+    def test_prefers_the_cars_own_key(self):
+        k1 = self.enroll('WBA00000000000001')
+        import time
+        time.sleep(0.01)
+        k2 = self.enroll('WBS43AY0XRFR92816')          # newer
+        self.assertEqual(bi.newest_enrolled_key('WBA00000000000001'), k1)
+        self.assertEqual(bi.newest_enrolled_key('WBS43AY0XRFR92816'), k2)
+
+    def test_strict_does_not_reuse_another_cars_key(self):
+        self.enroll('WBA00000000000001')
+        # a car with no enrollment of its own: strict returns None (never another car's key); the lenient
+        # default still falls back for convenience
+        self.assertIsNone(bi.newest_enrolled_key('WBS99999999999999', strict=True))
+        self.assertIsNotNone(bi.newest_enrolled_key('WBS99999999999999', strict=False))
 
 
 class CommandLine(unittest.TestCase):
