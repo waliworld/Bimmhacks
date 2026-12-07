@@ -89,18 +89,17 @@ class Harness(unittest.TestCase):
 
 
 class FullSetup(Harness):
-    def test_everything_runs_in_order(self):
+    def test_store_is_held_until_coding_is_restored(self):
+        # a flash wipes the coding; with no signer/tool it is NOT written back in this run, so the Store
+        # (and its renderer) must NOT be attempted - it is held as a TO-DO until the coding is restored.
         r = bi.do_full_setup(self.lines.append, VIN, 'id8-bdc3', ['backup', 'flash', 'restore', 'store'])
-        # coding is NOT auto-written (the SecurityAccess key is a signed token this tool cannot make), so
-        # the restore step never touches the car - the real .ncd is saved and the Store still installs
-        self.assertEqual(self.order(), ['backup', 'flash', 'store'])
+        self.assertEqual(self.order(), ['backup', 'flash'], 'the Store is not installed until coding is restored')
         flash = dict(self.calls)['flash']
         self.assertTrue(flash['backup_confirmed'])
         self.assertEqual(flash['arch'], 'id8-bdc3')
-        self.assertTrue(dict(self.calls)['store']['restart'])
         self.assertIsInstance(r, bi.Done)
         self.assertIn('DONE', str(r))
-        self.assertIn('TO DO', str(r))          # restore is a saved-.ncd safety net, flagged to do if needed
+        self.assertIn('TO DO', str(r))          # restore is a saved-.ncd safety net; the Store waits on it
         self.assertIn('.ncd', str(r))
 
     def test_stops_at_the_first_failure(self):
@@ -124,12 +123,12 @@ class FullSetup(Harness):
         self.assertTrue(dict(self.calls)['store']['restart'])
         self.assertIn('DONE', str(r))
 
-    def test_backup_without_coding_data_still_roots_and_installs(self):
-        # versions-only backup: the coding is still on the car (rooting does not change it), so the Store
-        # installs anyway; restore is flagged as a manual code-by-FA only if it is ever needed
+    def test_store_is_held_when_there_is_no_coding_data_to_restore(self):
+        # versions-only backup AND a flash: the flash wipes the coding and we have no .ncd to write back,
+        # so the Store must NOT install onto default coding - it is held until HU_MGU is coded by FA.
         self.ncd = False
         r = bi.do_full_setup(self.lines.append, VIN, 'id7', ['backup', 'flash', 'restore', 'store'])
-        self.assertEqual(self.order(), ['backup', 'flash', 'store'])
+        self.assertEqual(self.order(), ['backup', 'flash'])
         self.assertIn('code HU_MGU by FA', str(r))
         self.assertIn('TO DO', str(r))
 

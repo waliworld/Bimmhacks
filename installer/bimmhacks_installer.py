@@ -34,7 +34,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.30.0'
+VERSION = '1.30.1'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -1622,23 +1622,38 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
     if 'store' in steps:
         log('')
         log('== 4/4  Install App Store')
-        key = state['key'] or newest_enrolled_key(vin)
-        ip = state['ip'] or (ip_from_key(key) if key else None) or DEFAULT_IP
-        if not key:
-            stop('store', InstallerError('No car SSH key found - the car must be rooted first.'))
-        try:
-            if node is None:
-                node = find_node()
-            if not node:
-                raise InstallerError('Node.js is not installed: get the LTS version from https://nodejs.org/')
-            if 'restore' in steps and results[ONE_CLICK_STEPS.index('restore')][1] == 'done':
-                # the Store's coding check reads an in-memory copy that only refreshes on a restart
-                log('Restarting the head unit so it picks up the restored coding ...')
-                do_restart_head_unit(ip, key, log=log)
-            do_store_install(node, ip, key, log=log, restart=True, ssh=ssh or find_ssh())
-        except InstallerError as e:
-            stop('store', e)
-        mark('store', 'done', 'open Apps > Store on the car')
+        restore_done = 'restore' in steps and results[ONE_CLICK_STEPS.index('restore')][1] == 'done'
+        flashed = 'flash' in steps and results[ONE_CLICK_STEPS.index('flash')][1] == 'done'
+        # The App Store and its renderer MUST NOT install until the coding is fully restored. A flash wipes
+        # the coding; if we did not write it back in this run, do not even attempt the Store - hold it as a
+        # TO-DO with the exact next steps, instead of running an install that the on-car coding check will
+        # refuse. (When no flash happened this run, the coding is whatever is already on the car, and the
+        # installer's own on-car coding check is the backstop.)
+        if flashed and not restore_done:
+            mark('store', 'manual', 'coding not restored yet - restore the coding and FULLY power-cycle, then run '
+                 'the App Store step (the Store / renderer will not install until coding is restored)')
+            log('Skipping the App Store: the flash wiped the coding and it was not restored in this run.')
+            log('The Store and its renderer will NOT install until the coding is fully restored. Restore it with')
+            log('a coding signer / external tool / Autel / E-Sys (or code HU_MGU by FA), do a FULL power cycle,')
+            log('then run the App Store step.')
+        else:
+            key = state['key'] or newest_enrolled_key(vin)
+            ip = state['ip'] or (ip_from_key(key) if key else None) or DEFAULT_IP
+            if not key:
+                stop('store', InstallerError('No car SSH key found - the car must be rooted first.'))
+            try:
+                if node is None:
+                    node = find_node()
+                if not node:
+                    raise InstallerError('Node.js is not installed: get the LTS version from https://nodejs.org/')
+                if restore_done:
+                    # the Store's coding check reads an in-memory copy that only refreshes on a restart
+                    log('Restarting the head unit so it picks up the restored coding ...')
+                    do_restart_head_unit(ip, key, log=log)
+                do_store_install(node, ip, key, log=log, restart=True, ssh=ssh or find_ssh())
+            except InstallerError as e:
+                stop('store', e)
+            mark('store', 'done', 'open Apps > Store on the car')
 
     text = one_click_summary(results)
     log('')
@@ -2032,8 +2047,9 @@ def run_gui():
                       'restore the .ncd with Autel / E-Sys instead, or configure the coding signer '
                       '(installer/mgu-coding-signer.json).')
             if not messagebox.askyesno('Restore coding',
-                                       'Write the coding from %s (taken %s) back to the car?\n\n%s\n\nIt refuses '
-                                       'unless the car\'s CAFD versions and VIN match the backup. Continue?'
+                                       'Write the coding from %s (taken %s) back to the car?\n\n%s\n\nIt checks the '
+                                       'VIN and refuses a different unit; a wiped/default CAFD (the state after a '
+                                       'flash) is expected and allowed. Continue?'
                                        % (b['vin'], b['taken'], detail)):
                 return
         path = b['path']
@@ -2196,7 +2212,8 @@ def run_gui():
     title(c1b, 'Restore the coding after a flash')
     para(c1b, 'A flash wipes the head unit\'s coding. "Back up coding" saves a real .ncd - the actual coding '
               'bytes, in the Motorola S-record format E-Sys / BimmerUtility / Autel read - plus the CAFD versions '
-              '+ VIN. "Restore" writes that coding back over the verified protocol, gated on a CAFD + VIN match.', wrap=320)
+              '+ VIN. "Restore" writes that coding back over the verified protocol; it checks the VIN and allows '
+              'the wiped/default CAFD a flash leaves (that is exactly when restore is needed).', wrap=320)
     notice(c1b, 'A coding WRITE goes through your coding signer (installer/mgu-coding-signer.json) or, for a full '
                 'handoff, your external coding tool (installer/mgu-coding-tool.json) - the installer holds no '
                 'credential. With neither configured, Restore stops safely (writing nothing) and you restore the '
@@ -2227,8 +2244,9 @@ def run_gui():
                       'No coding signer is configured, so this stops safely (writing nothing) at SecurityAccess - '
                       'restore the .ncd with Autel / E-Sys, or configure the signer (installer/mgu-coding-signer.json).')
             if not messagebox.askyesno('Restore coding',
-                                       'Write the saved coding back to the car?\n\n%s\n\nIt refuses unless the car\'s '
-                                       'CAFD versions and VIN match the backup. Continue?' % detail):
+                                       'Write the saved coding back to the car?\n\n%s\n\nIt checks the VIN and refuses '
+                                       'a different unit; a wiped/default CAFD (the state after a flash) is expected '
+                                       'and allowed. Continue?' % detail):
                 return
         def w():
             do_restore_coding(log, bk, arch=arch, dry_run=dry, confirm=not dry)

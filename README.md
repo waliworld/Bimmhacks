@@ -100,8 +100,8 @@ There are two independent coding backups in `coding-backups/`, and you can take 
 - **Back up coding** — the CAFD coding versions, VIN, IP and faults, and where the unit hands it over, the
   coding data itself as a real **`.ncd`** (Motorola S-record — byte-for-byte what the head unit holds, the
   format **E-Sys / BimmerUtility / Autel** restore from). This is *the coding to write back* after a flash.
-  The restore card runs the verified `22`/`2E` protocol, gated on a CAFD-versions-and-VIN match and a typed
-  confirmation, with Verify / Dry run (never write); the write needs a **coding signer** configured
+  The restore card runs the verified `22`/`2E` protocol, gated on a VIN match (a wiped/default CAFD after a
+  flash is expected and allowed) and a typed confirmation, with Verify / Dry run (never write); the write needs a **coding signer** configured
   (`installer/mgu-coding-signer.json`) — with it, restore writes with no Autel; without it, restore the `.ncd`
   with Autel / E-Sys.
 - **Read-only backup** (the root tool's preflight) — scans the coding store (DID 0x3000-0x3FFF) and
@@ -113,8 +113,9 @@ There are two independent coding backups in `coding-backups/`, and you can take 
 you must acknowledge a warning that you already have a backup from BimmerCode / E-Sys / Autel. A wrong
 coding write can leave the HMI partly-coded, so keep E-Sys / Autel ready as the fallback.
 
-The **restore** is safe-by-construction: it only ever writes back the exact coding DIDs it read, gates on
-a CAFD-versions-and-VIN match, and requires a typed confirmation. **Verify** and **Dry run** never write.
+The **restore** is safe-by-construction: it only ever writes back the exact coding DIDs it read, checks the
+VIN (a wiped/default CAFD after a flash is expected and allowed — that is when restore is needed, and a
+genuinely different CAFD/unit is still refused), and requires a typed confirmation. **Verify** and **Dry run** never write.
 The over-the-wire protocol (read `22`, write `2E`, the `.ncd` S-record format) is verified. The one piece
 that is a credential is **SecurityAccess** (`27 02`): the car sends an 8-byte seed and demands a ~132-byte
 signature over it (`00 00 00 20` + 128 bytes). That is a cryptographic signature from BMW's signing

@@ -68,9 +68,10 @@ The first tab does the whole job and keeps every backup in one list.
 **Backups (right-hand card).** Every coding backup this tool has taken, for every car, newest first.
 **Data** `full` = coding captured as a **real `.ncd`**; `info` = versions only (re-code by FA). Pick one →
 **Verify** (compare with the car, read-only) · **Dry run** (writes nothing) · **Restore (needs signer)** — it
-refuses a backup from a different VIN, and refuses unless the car's CAFD versions match. With a coding signer
-configured the write runs with no Autel; without it, it stops safely and you restore the `.ncd` with Autel /
-E-Sys. **Open folder** shows the files (`coding-backups/`), including the E-Sys / Autel-ready `.ncd` files.
+refuses a backup from a different VIN, but a wiped/default CAFD (the state right after a flash) is expected
+and allowed — that is exactly when you restore. With a coding signer configured the write runs with no Autel;
+without it, it stops safely and you restore the `.ncd` with Autel / E-Sys. **Open folder** shows the files
+(`coding-backups/`), including the E-Sys / Autel-ready `.ncd` files.
 
 Command line: `python installer/bimmhacks_installer.py full-setup --yes-flash --arch id8-bdc3` (add
 `--no-flash` / `--no-store` to skip steps) and `… list-backups`.
@@ -128,8 +129,9 @@ the saved `.ncd` with **Autel / E-Sys / BimmerUtility** (or code **HU_MGU by FA*
 
 - **Verify coding** — read-only. Reads the car and compares each coding DID to the backup. Writes nothing.
 - **Dry run** — shows what a restore *would* write, DID by DID. Writes nothing, needs no signer.
-- **Restore coding (needs signer)** — runs the verified write sequence back to the car. It refuses unless the
-  car's **CAFD versions and VIN match** the backup, and it **writes only the exact DIDs it read**. With a
+- **Restore coding (needs signer)** — runs the verified write sequence back to the car. It checks the **VIN**
+  and refuses a different unit; a **wiped/default CAFD** (what a flash leaves — `FFFFFFFF`) is **expected and
+  allowed**, because that is exactly when you restore. It **writes only the exact DIDs it read**. With a
   coding signer configured it completes with no Autel; without it, it **stops safely having written nothing** at
   SecurityAccess, and you restore the `.ncd` with Autel / E-Sys.
 
@@ -348,7 +350,7 @@ re-install the Store, run the installer again. Coding backups are kept in `codin
 | *MainApp … a version the patch does not know* | This firmware isn't supported yet. Nothing was changed. Contact us. |
 | *Could not log in to the head unit* | Do **Root access** first, or *Browse* to the right `id_rsa`. Check the IP and that the car is awake. |
 | A setting (e.g. **Wi-Fi**) turns itself off again after the car sleeps | A head-unit setting that will not persist is the classic sign of **incomplete coding after a flash** — the flash wipes the CAFD coding, and a whole-blob restore can leave settings resetting. Re-code **HU_MGU by vehicle order ("code by FA" / VO coding)** in E-Sys or BimmerCode; that is the documented fix. The wireless-bridge helper is **not** the cause on a unit without `hostapd`/`iw` — it never touches the radio there. |
-| Coding restore says *do not match* / *refusing* | The car's CAFD versions or VIN differ from the backup — it will not write. Make sure it is the same car/unit, or restore with E-Sys/Autel from the saved `.ncd` files. |
+| Coding restore says *do not match* / *refusing* | The car reports a **different VIN**, or a **different real CAFD** (a genuinely different unit/software level) — it will not write. A *wiped/default* CAFD after a flash is **not** a mismatch and is allowed. Make sure it is the same car/unit, or restore with E-Sys/Autel from the saved `.ncd` files. |
 | App Store step fails to download | The **car** needs internet (USB Ethernet / LTE / tethered phone / Wi-Fi). |
 | *'cryptography' could not be installed* | Run `python -m pip install --user cryptography`, then retry. |
 | *Node.js / OpenSSH missing* | Install Node LTS from nodejs.org; Windows OpenSSH: Settings → Apps → Optional features. |

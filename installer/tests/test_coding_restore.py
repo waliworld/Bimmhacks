@@ -203,6 +203,21 @@ class CodingEngine(unittest.TestCase):
             self.assertIn('refusing', str(e.exception).lower())
             self.assertNotIn(0x2E, {p[0] for _, p in car.requests[n:]})
 
+    def test_restore_proceeds_after_a_flash_wipes_the_cafd(self):
+        # the real field case: a flash resets the CAFD id to the FFFFFFFF sentinel. Restore is exactly what
+        # fixes that, so the CAFD gate must NOT refuse a wiped/default identifier (VIN still matches).
+        with FakeCar(vin=VIN):
+            bk = self.backup()
+        flashed_svk = [(1, 0x00000001, 1, 2, 3), (6, 0x00003F36, 30, 16, 6), (5, 0xFFFFFFFF, 255, 255, 255)]
+        lines = []
+        with FakeCar(vin=VIN, svk=flashed_svk) as car:
+            n = len(car.requests)
+            r = cb.restore(bk, gateway='127.0.0.1', log=lines.append, confirm=True, security_key=KEY)
+            self.assertEqual(r['failed'], [], 'a wiped CAFD is the post-flash state - restore must write')
+            self.assertTrue(r['written'])
+            self.assertIn(0x2E, {p[0] for _, p in car.requests[n:]}, 'the coding is actually written back')
+            self.assertTrue(any('wiped' in l.lower() for l in lines))
+
     def test_a_refused_write_is_reported_not_hidden(self):
         with FakeCar(vin=VIN, coding_write=False) as car:
             bk = self.backup()

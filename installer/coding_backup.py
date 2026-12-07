@@ -456,24 +456,46 @@ def _read_vin(client):
     return None
 
 
+def _is_wiped_cafd(v):
+    """True if a CAFD id is the wiped / default sentinel a flash leaves behind (e.g. FFFFFFFF), or empty.
+    A flash reprograms the head unit and resets the coding identifier to all-F; that is the EXPECTED state
+    when a restore runs, not a different unit."""
+    return not v or set(v.upper()) <= {'F'}
+
+
 def _match_gate(backup, client, log):
-    """Refuse unless the car in front of us is the one the backup came from: same CAFD versions, same
-    VIN. Returns the live SVK CAFD version set."""
+    """Make sure the car in front of us is the one the backup came from, then allow the write.
+
+    The strong, flash-proof identity check is the VIN (a flash does not change it). The CAFD check only
+    guards against writing one unit's coding onto a genuinely DIFFERENT unit / software level - so it must
+    NOT fire on a wiped/default CAFD, which is exactly what a flash leaves and exactly when restore is
+    needed. Returns the live SVK CAFD id set."""
     from mgu7 import diag
     live = diag.read_svk(client)
     live_cafd = {r.version_hex() for r in live.records if r.name == 'CAFD'}
-    want_cafd = {c['version'] for c in backup.get('cafd', [])}
+    live_real = {v for v in live_cafd if not _is_wiped_cafd(v)}
+    want_cafd = {c['version'] for c in backup.get('cafd', []) if not _is_wiped_cafd(c.get('version'))}
     if not want_cafd:
         raise CodingError('The backup has no CAFD list; refusing to restore.')
-    if not want_cafd <= live_cafd:
-        missing = sorted(want_cafd - live_cafd)
-        raise CodingError('This car\'s CAFD versions do not match the backup (missing on the car: %s). '
-                          'This looks like a different unit or a different software level - refusing to '
-                          'write coding to it.' % ', '.join('CAFD_' + m for m in missing))
+
+    # VIN first - it survives a flash and is the real "is this the same car" test.
     want_vin = (backup.get('vin') or '').upper()
     car_vin = _read_vin(client)
     if want_vin and car_vin and want_vin != car_vin:
         raise CodingError('The car reports VIN %s but the backup is for %s - refusing.' % (car_vin, want_vin))
+
+    if not live_real:
+        # the car's coding identifier is wiped/default (post-flash). This is the restore scenario: proceed.
+        log('The head unit coding identifier reads as wiped/default (%s) - the expected state after a flash. '
+            'Restoring the backup\'s coding%s.'
+            % (', '.join(sorted(live_cafd)) or 'absent', ' for VIN ' + car_vin if car_vin else ''))
+        return live_cafd
+    if not want_cafd <= live_real:
+        raise CodingError('This car\'s CAFD versions do not match the backup (on the car: %s; backup: %s). This '
+                          'looks like a different unit or software level - refusing to write coding to it. (After '
+                          'a flash the CAFD should read as wiped/FFFFFFFF; a real mismatch here means a different '
+                          'unit.)' % (', '.join('CAFD_' + v for v in sorted(live_real)),
+                                      ', '.join('CAFD_' + v for v in sorted(want_cafd))))
     return live_cafd
 
 
@@ -518,7 +540,8 @@ def restore(backup, gateway='auto', mgu_ip=None, log=print, dry_run=False, confi
     report = {'written': [], 'failed': [], 'dry_run': dry_run}
     try:
         _match_gate(backup, client, log)
-        log('CAFD versions and VIN match the backup - %d coding DIDs.' % len(did_data))
+        log('Backup matches this car (VIN; a wiped/default CAFD after a flash is expected) - %d coding DIDs.'
+            % len(did_data))
         if dry_run:
             for d in sorted(did_data):
                 log('  would write 0x%04X (%d bytes)' % (d, len(did_data[d])))

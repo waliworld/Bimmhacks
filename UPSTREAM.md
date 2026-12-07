@@ -128,7 +128,8 @@ This project bundles three upstream repositories, each copied unchanged except w
   coding data as a real **`.ncd`** (Motorola S-record, `installer/srec.py` — byte-identical to a
   BimmerUtility backup), then can **verify** and **restore** it. The protocol is the VERIFIED HU_MGU one
   (read `22 30xx`, write `2E 30xx`, SecurityAccess, finalise/short-VIN/reset/clear). Restore is
-  safe-by-construction: it writes only the DIDs it read, gates on a CAFD-versions-and-VIN match, and
+  safe-by-construction: it writes only the DIDs it read, gates on a VIN match (a wiped/default CAFD -
+  `FFFFFFFF`, the post-flash state - is expected and allowed; a different real CAFD is still refused), and
   requires a typed confirmation. The SecurityAccess response (`27 02`) is a ~132-byte cryptographic signature
   over the 8-byte seed (`00 00 00 20` + 128 bytes) from BMW's signing credential — not a pasteable key, and
   not a transform recoverable from captured seed→key pairs. So the installer holds no credential and
