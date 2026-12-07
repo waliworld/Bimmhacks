@@ -17,6 +17,24 @@ A coding write can therefore only be authorised through your signer — a free c
 self-code. The car itself rejects a bad signature with a UDS negative response, so a mis-configured
 signer can never write.
 
+## Bench mode (test the signing plumbing before you have the real credential)
+
+You can prove the whole signing path **today**, with a throwaway key, before you secure BMW's credential:
+
+```sh
+python3 installer/signer/bench_key.py --make-bench-key ~/.bimmhacks/mgu-sign-key.json
+```
+
+This writes a **bench** key file (a throwaway RSA keypair) and prints its public PEM. With it in place,
+`mgu-sign` produces a **real** 132-byte `27 02` signature over the seed, and the installer auto-uses it.
+It verifies against the bench/fake car in the tests (`FakeCar(verify_pubkey=…)`), so the full
+seed → sign → verify → write path and the payload shape are proven end to end — **a real head unit rejects
+a bench signature, so it never codes a real car.** `mgu-sign` prints a loud `BENCH signature …` note so you
+can't mistake it for the real thing.
+
+When you secure the real credential, replace the key file and the real branch in `sign_with_credential()`
+(where `bench_key` isn't used); nothing else changes.
+
 ## Personal / beta build (recommended — zero config, nothing secret in the zip)
 
 `installer/signer/mgu-sign` **ships in the package**, but your credential does **not**. mgu-sign loads it

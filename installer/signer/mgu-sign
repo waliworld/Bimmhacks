@@ -57,22 +57,40 @@ def load_credential():
         return raw
 
 
+def _bench():
+    """The shipped bench signer (installer/signer/bench_key.py), or None."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import bench_key
+        return bench_key
+    except Exception:
+        return None
+
+
 def sign_with_credential(seed, cred):
     """seed: bytes (8 bytes). cred: whatever load_credential() returned. Return the FULL 27 02 payload:
     PREFIX + 128 signature bytes (132 bytes), beginning 00 00 00 20.
 
-    TODO(you): produce the real signature over `seed` using `cred`. For example, shelling out to a local
-    signing binary that reads your key material:
+    BENCH mode (built in now): if the key file is a bench credential ({"type":"bench",...}, made with
+    `python3 installer/signer/bench_key.py --make-bench-key`), this produces a REAL RSA signature a
+    bench/fake car can verify. A real BMW head unit REJECTS it - it is for proving this plumbing before you
+    have the real credential, not for coding a real car.
+
+    REAL credential (TODO when you secure it): replace the branch below with your signing routine over
+    `seed` using `cred` - e.g. shelling out to a signing binary that reads your key material:
 
         import subprocess
         out = subprocess.run(['/opt/mgu-signer/sign', binascii.hexlify(seed).decode()],
                              stdout=subprocess.PIPE, check=True)   # the binary reads the key itself
         return bytes.fromhex(out.stdout.decode().strip())         # must be PREFIX + 128 bytes
 
-    or an in-process call (e.g. RSA/HSM sign over the seed with key material from `cred`). Do NOT hardcode
-    the credential here - keep it in the key file so it is never committed or packaged.
+    or an in-process HSM/RSA call. Do NOT hardcode the credential here - keep it in the key file so it is
+    never committed or packaged.
     """
-    raise NotImplementedError
+    bench_key = _bench()
+    if bench_key is not None and bench_key.is_bench(cred):
+        return bench_key.sign(seed, cred)       # a real (bench) signature - a real car rejects it
+    raise NotImplementedError                    # your real signing routine goes here
 
 
 def _placeholder(seed):
@@ -92,6 +110,7 @@ def main(argv):
         sys.stderr.write('mgu-sign: bad seed hex: %s\n' % e)
         return 2
     cred = load_credential()
+    bench = isinstance(cred, dict) and cred.get('type') == 'bench'
     try:
         if cred is None:
             raise NotImplementedError    # no on-machine credential -> placeholder (fails closed at the car)
@@ -103,6 +122,15 @@ def main(argv):
             'written). Put your credential at %s and implement sign_with_credential(). This is fine for the '
             'fake-car tests only.\n' % (where, key_path()))
         payload = _placeholder(seed)
+    except Exception as e:        # e.g. a bench key without the cryptography package, or a malformed key
+        sys.stderr.write('mgu-sign: signer error: %s\n' % e)
+        return 1
+    else:
+        if bench:
+            sys.stderr.write(
+                'mgu-sign: BENCH signature from a test key - valid only for a bench/fake car, a real head '
+                'unit REJECTS it at 27 02 (safe: nothing is written). Replace the bench key with your real '
+                'credential for a real coding write.\n')
     payload = bytes(payload)
     if len(payload) != len(PREFIX) + SIG_LEN or not payload.startswith(PREFIX):
         sys.stderr.write('mgu-sign: sign() must return %d bytes starting 00 00 00 20 (got %d bytes)\n'

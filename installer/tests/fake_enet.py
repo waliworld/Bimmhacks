@@ -70,8 +70,13 @@ class FakeCar:
 
     def __init__(self, vin='WBA12345678901234', svk=None, dtcs=None, mgu_ip='169.254.36.47',
                  host='127.0.0.1', tcp_port=6801, udp_port=6811, ssh_port=None, debug_on=True,
-                 coding_write=True, coding_store=None, rederive_cafd=None):
+                 coding_write=True, coding_store=None, rederive_cafd=None, verify_pubkey=None):
         self.vin = vin
+        # If set to a public-key PEM, the car VERIFIES the 27 02 signature over the seed it issued (using
+        # installer/signer/bench_key) and rejects an invalid one - so a bench signer's REAL signature can be
+        # proven end to end. Default None keeps the old behaviour: any 27 02 key is accepted.
+        self.verify_pubkey = verify_pubkey
+        self.last_seed = None
         self.coding_store = dict(self.CODING_STORE if coding_store is None else coding_store)
         self.svk = DEFAULT_SVK if svk is None else svk
         # If set to an SVK list, the finalise routine (31 01 0F01) swaps self.svk to it - modelling a car
@@ -166,8 +171,17 @@ class FakeCar:
         if payload[:4] == b'\x31\x03\xA0\xFD':
             return b'\x71\x03\xA0\xFD' + (b'\x00' if self.debug_on else b'\x01')
         if payload[:2] == b'\x27\x01':                        # SecurityAccess requestSeed
+            self.last_seed = self.SEED
             return b'\x67\x01' + self.SEED
-        if payload[:2] == b'\x27\x02':                        # SecurityAccess sendKey (any key accepted)
+        if payload[:2] == b'\x27\x02':                        # SecurityAccess sendKey
+            if self.verify_pubkey is not None:                # bench mode: actually verify the signature
+                import os as _os
+                import sys as _sys
+                _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.dirname(
+                    _os.path.abspath(__file__))), 'signer'))
+                import bench_key
+                if not bench_key.verify(self.last_seed or self.SEED, payload[2:], self.verify_pubkey):
+                    return bytes((0x7F, 0x27, 0x35))          # invalidKey - the signature did not verify
             self.security_ok += 1
             return b'\x67\x02'
         if sid == 0x2E and len(payload) >= 3:                 # WriteDataByIdentifier
