@@ -213,6 +213,7 @@ class FakeCar:
             store = self.coding_store if 0x3000 <= did <= 0x3FFF else self.IDENT_STORE
             if did in store:
                 return bytes((0x62, payload[1], payload[2])) + store[did]
+            return bytes((0x7F, sid, 0x31))                   # DID out of range
         if sid == 0x3E:
             return b'\x7E\x00'
         return bytes((0x7F, sid, 0x11))                       # service not supported

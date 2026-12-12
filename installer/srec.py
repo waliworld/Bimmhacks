@@ -63,16 +63,18 @@ def write_ncd(cafd_id, version, did_data):
     n_s2 = 0
     for did, data in did_data.items():
         data = bytes(data)
+        if not 0 <= did <= 0xFFFF or len(data) > 0x100:
+            raise SrecError('DID 0x%X or its %d bytes do not fit the 3-byte NCD address' % (did, len(data)))
         off = 0
         while off < len(data):
             chunk = data[off:off + MAX_DATA]
-            if did > 0xFFFF or off > 0xFF:
-                raise SrecError('DID 0x%X offset %d does not fit the 3-byte NCD address' % (did, off))
             addr = bytes((did >> 8 & 0xFF, did & 0xFF, off & 0xFF))
             lines.append(_record(2, 3 + len(chunk) + 1, addr, chunk))
             n_s2 += 1
             off += len(chunk)
-    lines.append(_record(5, 0x03, bytes((n_s2 >> 8 & 0xFF, n_s2 & 0xFF)), b''))
+    if n_s2 > 0xFFFF:
+        raise SrecError('Too many data records for an NCD file')
+    lines.append(_record(5, 0x03, n_s2.to_bytes(2, 'big'), b''))
     return '\r\n'.join(lines) + '\r\n'
 
 
@@ -80,11 +82,14 @@ _LINE = re.compile(r'^S([0-9])([0-9A-Fa-f]{2})([0-9A-Fa-f]*)$')
 
 
 def parse_ncd(text):
-    """Parse NCD (SREC) text. -> dict {cafd_id: '8HEX', version: (v1,v2,v3), did_data: {DID:int -> bytes}}.
-    Verifies every record's checksum and the S5 count. Raises SrecError on a malformed file."""
+    """Parse NCD text into its CAFD ID, version triplet and coding blocks.
+
+    Validate record checksums and report whether the file includes a verified S5 count.
+    Raise SrecError for malformed records.
+    """
     cafd_id = version = None
     chunks = {}                    # DID -> {offset: bytes}
-    n_s2 = declared = None
+    n_s2, declared = 0, None
     for raw in text.replace('\r\n', '\n').split('\n'):
         line = raw.strip()
         if not line:
@@ -93,32 +98,47 @@ def parse_ncd(text):
         if not m:
             raise SrecError('not an S-record line: %r' % line[:20])
         rtype, count = int(m.group(1)), int(m.group(2), 16)
-        rest = bytes.fromhex(m.group(3))
-        if len(rest) != count:
-            raise SrecError('S%d byte-count %d != %d bytes present' % (rtype, count, len(rest)))
+        raw_bytes = m.group(3)
+        if not count or len(raw_bytes) != count * 2:
+            raise SrecError('Invalid byte count on an S%d record' % rtype)
+        rest = bytes.fromhex(raw_bytes)
         body, cks = rest[:-1], rest[-1]
         if _cksum(bytes([count]) + body) != cks:
             raise SrecError('bad checksum on an S%d record' % rtype)
         if rtype == 0:
             payload = body[2:]     # drop the 2-byte address
-            if len(payload) < 7:
-                raise SrecError('S0 payload too short for CAFD id + version')
+            if cafd_id is not None or len(payload) < 7:
+                raise SrecError('Missing CAFD data or duplicate S0 header')
             cafd_id = payload[:4].hex().upper()
             version = tuple(payload[4:7])
         elif rtype == 2:
+            if len(body) < 4 or declared is not None:
+                raise SrecError('Invalid or misplaced S2 data record')
             addr = body[:3]
             did = addr[0] << 8 | addr[1]
-            chunks.setdefault(did, {})[addr[2]] = body[3:]
-            n_s2 = (n_s2 or 0) + 1
+            parts = chunks.setdefault(did, {})
+            if addr[2] in parts:
+                raise SrecError('Repeated offset in DID 0x%04X' % did)
+            parts[addr[2]] = body[3:]
+            n_s2 += 1
         elif rtype == 5:
+            if len(body) != 2 or declared is not None:
+                raise SrecError('Invalid or duplicate S5 count record')
             declared = body[0] << 8 | body[1]
         elif rtype in (7, 8, 9):
             continue               # not used by BMW NCD; ignore if present
+        else:
+            raise SrecError('Unsupported S%d record in an NCD' % rtype)
     if cafd_id is None:
         raise SrecError('no S0 record (CAFD id / version missing)')
-    if declared is not None and declared != (n_s2 or 0):
-        raise SrecError('S5 count %d != %d S2 records' % (declared, n_s2 or 0))
+    if declared is not None and declared != n_s2:
+        raise SrecError('S5 count %d != %d S2 records' % (declared, n_s2))
     did_data = {}
     for did, parts in chunks.items():
-        did_data[did] = b''.join(parts[o] for o in sorted(parts))
-    return {'cafd_id': cafd_id, 'version': version, 'did_data': did_data}
+        data = bytearray()
+        for offset, part in sorted(parts.items()):
+            if offset != len(data) or offset + len(part) > 0x100:
+                raise SrecError('Gap, overlap or overflow in DID 0x%04X' % did)
+            data.extend(part)
+        did_data[did] = bytes(data)
+    return {'cafd_id': cafd_id, 'version': version, 'did_data': did_data, 'record_count_verified': declared is not None}

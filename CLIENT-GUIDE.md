@@ -3,19 +3,16 @@
 Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
 
 1. **Root access** over an ENET cable (one flash per car), with a **coding backup** taken first.
-2. **Coding backup & restore** — the backup is a real `.ncd` (the actual coding bytes, read with no key);
-   the flash wipes the coding, and restore writes it back over the verified protocol. The write's
-   SecurityAccess is a **signature over the seed**, so it is delegated to a **coding signer** you run
-   (`installer/mgu-coding-signer.json` — your signing service, or a local signer). With a signer configured,
-   One-click restores with **no Autel**; without one you restore the `.ncd` with Autel / E-Sys. The installer
-   never holds a BMW credential.
+2. **Coding backup & restore** saves the coding values in an `.ncd` file when the read succeeds.
+   Flashing erases the coding. **The bundled signer only supports simulation.** If automatic restore
+   is selected and unavailable, One-click keeps the backup and stops before flashing.
 3. An **on-car App Store** — once it is installed, you browse, install and update every app from the
    car's own screen (RideTube, cluster/HUD maps, IterioDev's car-apps, and your own repo).
 
 Apps are **not** built on the PC any more: they come from the on-car Store. The installer window has
-tabs — **One-click → Root access → App Store → Wireless Bridge → Credits.** **One-click**
+tabs — **One-click → Root access → App Store → Credits.** **One-click**
 does the whole job from one screen (see below); the other tabs are the same steps one button at a time.
-(Wireless Bridge is experimental; most cars only need One-click, or Root access + App Store.) The **Car** panel at the
+The **Car** panel at the
 top (VIN, head unit, root SSH key, IP address) is shared, and the **Activity** log at the bottom shows
 what every button did.
 
@@ -51,27 +48,44 @@ The first tab does the whole job and keeps every backup in one list.
    — the variant can't be read from the car.
 3. Tick the steps (all on by default): **Back up coding** (always, first) · **Flash + enable SSH** (untick if
    the car is already rooted) · **Restore coding** (writes the `.ncd` back) · **Install the App Store**.
-4. **Run all**, read the summary dialog, confirm. It runs in order and **stops at the first problem**. With
-   a coding signer configured the summary reads:
+4. **Run all**, read the summary dialog, confirm. It runs in order and **stops at the first problem**. After a
+   successful restore and verification, the summary looks like this.
    ```
    DONE    Back up coding - coding data captured
    DONE    Flash + enable SSH - root SSH on at 169.254.26.51
-   DONE    Restore coding - coding written back (no Autel)
+   DONE    Restore coding - coding-backup-….json (verified after restart)
    DONE    Install App Store - open Apps > Store on the car
    ```
-   Nothing after a *failed* step runs. Fix that step on its own tab, then re-run with the done steps unticked.
-5. **The flash wipes the coding, and the signer puts it back.** With a coding signer configured
-   (`installer/mgu-coding-signer.json`), One-click writes the coding back itself — **no Autel**. If no signer
-   is configured yet, the restore step becomes a **TO DO**: your coding is saved as a real `.ncd`, so restore
-   it with **Autel / E-Sys / BimmerUtility** (then power-cycle) before the Store check is happy.
+   One-click checks that the new backup has an intact `.ncd` for the selected VIN before allowing the flash.
+   If only version information or JSON coding bytes were saved, the summary stops at **Back up coding**.
+   With both Flash and Restore selected, One-click also checks for a compatible restore configuration.
+   It rejects the bundled examples and missing executables. This check runs offline. It cannot prove that
+   the vehicle will accept the write or that a missing CAFD will return.
+5. **Restore coding.** Automatic restore requires a working, authorized coding signer. If the head unit
+   already has a CAFD, its version must match before the installer writes. When **Install the App Store** is
+   selected, One-click restarts the head unit, reads back the coding and confirms the expected CAFD versions
+   again before running the Store step. If you are restoring manually or with an external tool, verify coding
+   after restart before installing the Store. Without the Store step, run **Verify coding** after restart.
+   Until verification, the summary shows **TO DO**. The `full-setup` command exits with code 3 when
+   manual steps remain. A failed or blocked run exits with code 1.
 
 **Backups (right-hand card).** Every coding backup this tool has taken, for every car, newest first.
-**Data** `full` = coding captured as a **real `.ncd`**; `info` = versions only (re-code by FA). Pick one →
-**Verify** (compare with the car, read-only) · **Dry run** (writes nothing) · **Restore (needs signer)** — it
+**Data** shows `full` for a native `.ncd` export, `external` for a capture from an external tool,
+`JSON only` when the coding bytes could not be exported, and `info` for software versions alone. Pick one →
+**Verify** (read-only comparison of coding bytes and exact CAFD versions) · **Dry run** (writes nothing) · **Restore (needs signer)** — it
 refuses a backup from a different VIN, but a wiped/default CAFD (the state right after a flash) is expected
-and allowed — that is exactly when you restore. With a coding signer configured the write runs with no Autel;
-without it, it stops safely and you restore the `.ncd` with Autel / E-Sys. **Open folder** shows the files
-(`coding-backups/`), including the E-Sys / Autel-ready `.ncd` files.
+and allowed. The Restore button requires a working authorized signer. **Open folder** shows the manifest,
+report and any exported coding files in `coding-backups/`.
+
+Choose **Inspect NCD…** to check a file offline. The app shows the CAFD identifier and version, verifies
+the S-record checksums, and reports whether the file declares a record count. Select a backup first to
+compare the NCD against its manifest and the coding bytes recorded there. A standalone NCD carries no VIN.
+
+The same inspection is available from the command line. Omit `--backup` to inspect the NCD alone.
+
+```sh
+python3 installer/bimmhacks_installer.py inspect-ncd --ncd path/to/file.ncd --backup path/to/backup.json
+```
 
 Command line: `python installer/bimmhacks_installer.py full-setup --yes-flash --arch id8-bdc3` (add
 `--no-flash` / `--no-store` to skip steps) and `… list-backups`.
@@ -123,34 +137,22 @@ Then:
 
 ### Coding restore — the right-hand card
 
-A **flash** wipes the coding, and your backup's `.ncd` is the copy you put back. If a **coding signer** is
-configured (`installer/mgu-coding-signer.json`), the tool writes it back itself over the verified protocol —
-**no Autel**. If not, the reliable manual path is to code **HU_MGU by FA (vehicle order / VO coding)** in
-E-Sys / BimmerCode.
+The `.ncd` holds the saved coding values. The head unit's **CAFD** identifies the definition those values
+belong to. If E-Sys reports the CAFD missing after a flash, a service operator can restore the matching CAFD
+before applying the saved `.ncd`. Vehicle-order coding can rebuild the factory configuration when the backup
+contains software information alone. It may leave out custom settings from before the flash.
 
-> **Why not just import the `.ncd`?** A flash wipes the **CAFD identifier** to `FFFFFFFF`. A raw `.ncd`
-> import (Autel / E-Sys / BimmerUtility) matches the file's CAFD to the one **on the unit** — with it wiped
-> there is nothing to map onto, so the import won't apply and you'll be forced to code by FA anyway. The
-> saved `.ncd` is still the exact record of your pre-flash coding (use it to **Verify**, or once the CAFD is
-> back). The dependable routes on a freshly-flashed unit are the **coding signer** (writes it over the wire)
-> or **code-by-FA** (rebuilds the CAFD, then codes).
->
-> **Values vs. the CAFD — what the signer does.** The CAFD identifier lives in the unit's **SVK**, a region
-> *separate* from the coding data the write touches. The signer write restores the coding **values**; whether
-> it also re-registers the **CAFD** depends on the unit. So after a signer restore the tool **reads the SVK
-> back** and reports it: if the CAFD is re-established, you're **fully coded, no Autel, no FA**; if the values
-> wrote but the CAFD still reads `FFFFFFFF`, the tool **says so and holds the App Store**, and you set the CAFD
-> by **code-by-FA** (or an external tool that does the FA/SVT step — which is what an Autel restore does). An
-> Autel backup→restore worked for you precisely because the Autel re-registers the CAFD as part of its restore.
+Automatic restore requires a working, authorized signer. Bimmhacks checks the written coding by reading it back
+and checks the head unit's software records for the expected CAFD. The App Store waits if either check fails.
+Upstream recommends **E-Sys or ISTA** for service recovery and reports cases where BimmerCode appeared to
+succeed while leaving some functions improperly coded.
 
-- **Verify coding** — read-only. Reads the car and compares each coding DID to the backup. Writes nothing.
+- **Verify coding** — read-only. Compares each coding DID and every expected CAFD identifier and version to the backup.
 - **Dry run** — shows what a restore *would* write, DID by DID. Writes nothing, needs no signer.
 - **Restore coding (needs signer)** — runs the verified write sequence back to the car. It checks the **VIN**
-  and refuses a different unit; a **wiped/default CAFD** (what a flash leaves — `FFFFFFFF`) is **expected and
-  allowed**, because that is exactly when you restore. It **writes only the exact DIDs it read**. With a
-  coding signer configured it completes with no Autel; without it, it **stops safely having written nothing** at
-  SecurityAccess, and you restore the `.ncd` with Autel / E-Sys. After the write it **re-reads the SVK** and
-  tells you whether the **CAFD** actually came back — if only the values wrote, it says to set the CAFD by FA.
+  and refuses a different unit. A wiped/default CAFD (`FFFFFFFF`) can be present before restore. The installer
+  reports whether the coding matches on read-back and whether the expected **CAFD** identifiers are present
+  afterward. If automatic restore is unavailable, arrange service recovery before flashing.
 
 > **The coding signer.** BMW gates a coding write behind SecurityAccess (`27 02`): the car sends an 8-byte
 > **seed** and demands a ~132-byte **signature** over it (`00 00 00 20` + 128 bytes). That is a cryptographic
@@ -170,15 +172,12 @@ E-Sys / BimmerCode.
 > The command (or HTTP service) receives the seed hex and returns the full `27 02` payload (the `00 00 00 20`
 > prefix + 128 signature bytes) as hex or base64. The file is gitignored; it is never committed or shipped.
 >
-> **Setup:** copy `installer/mgu-coding-signer.sample.json` to `installer/mgu-coding-signer.json`, point it
-> at `installer/signer/mgu-sign`, and wire your real signer into that stub's `sign()`. Full steps and the
-> contract are in **`installer/signer/README.md`**. The stub ships with a placeholder that a real car safely
-> rejects until you wire your credential in — so you can test the whole pipeline first.
+> The bundled example and a local key file alone cannot authorize a vehicle write. See
+> **`installer/signer/README.md`** for the limits of simulation.
 >
-> **Or a full handoff.** Instead of the signer, you can point the installer at your own coding tool
-> (`installer/mgu-coding-tool.json`) and it will auto-invoke that tool to do the whole backup / restore.
-> One-click picks per car: **external tool → coding signer → saved `.ncd` + Autel**. See
-> **`installer/external/README.md`**.
+> **External tools.** One-click supports an existing coding tool configured in
+> `installer/mgu-coding-tool.json`. A backup captured by an external tool needs a compatible restore
+> tool. Verify the result after restart before installing the Store. See **`installer/external/README.md`**.
 
 ## App Store
 
@@ -231,73 +230,10 @@ branch), and the repo's link so you can read about it on your PC.
 > head unit. If the installer says *the Store's updater is not running yet*, restart the head unit
 > (car **Settings**, or power-cycle), wait a minute, and click the button again.
 
-## Wireless Bridge (experimental — your own car)
+## BeeM-Flash Wireless Bridge
 
-The **Wireless Bridge** tab deploys the [BeeM-Flash](https://github.com/waliworld/BeeM-Flash) wireless
-bridge: a small root helper on the head unit so a phone or a tool like **xHP** can reach the car *through*
-the MGU over Wi-Fi — no ENET cable or paid Wi-Fi-ENET adapter. Root access must be done first (it needs
-the car SSH key).
-
-> **Access code (testing).** While the bridge is in testing this tab is **locked**: open it by entering
-> the access code the owner gave you, then **Unlock**. Only invited testers get the code; it stays this
-> way until testing is done. (Owners: change the shared code with
-> `python3 installer/bimmhacks_installer.py bridge-set-code`, then rebuild the package.)
-
-> This is experimental and for a car you own. The installer only **deploys the helper and runs probes** —
-> it never turns the bridge on. The helper never talks to the car (the app does, and every request is
-> approved on the car's screen), and the bridge stays **off by default**: you turn it on from the app.
-
-Steps:
-
-1. **Check unit (AP probe)** — read-only. Reports what this head unit can do (Wi-Fi AP mode, `hostapd`,
-   channel). Changes nothing. If something reads NO / MISSING, see the **Install guide** button (§8).
-2. Set **App uid** — on the car, **BeeM-Flash → SETUP → DIAG**, line **P8** shows `uid NNNNN`. Type it in
-   (the default **12261** is right for most cars).
-3. **Install bridge helper** — copies the helper to the unit and installs it as a root service that starts
-   at boot, then checks it answers. *Advanced* (only if a probe tells you to): **Take over Wi-Fi radio**
-   (the car's own Wi-Fi / CarPlay drop while the bridge network is on), **open car-Wi-Fi iface**, and a
-   fixed **channel**.
-4. On the car: **BeeM-Flash → CONNECT → WIRELESS BRIDGE → BRIDGE: ON**, then tap **WI-FI: CAR** so it reads
-   **WI-FI: OWN**. The screen shows a network name, password and the tool address (`192.168.44.1`, ports
-   `13400` / `6801`). Join it from the phone and point your tool there.
-5. **Status** — asks the running helper for its live state (network, devices, errors).
-6. **Bridge log** — read-only. Shows the helper's own log, whether its process is alive, which control
-   sockets exist and whether `/run` is writable. **This is what to press when an install says the helper
-   "is NOT answering".**
-7. **Remove bridge helper** — stops the service and removes it; the network goes down. The car's own Wi-Fi
-   is untouched.
-
-> **If the probe says `hostapd: MISSING` or `iw: MISSING`** (or AP mode NO), this head unit **cannot host
-> its own Wi-Fi network** — "WI-FI: OWN" will not come up on it, no matter what. The bridge still works on
-> a network the car is **already** on: install with the **open car-Wi-Fi iface** field set to the car's
-> Wi-Fi interface (usually `wlan_bridge`), then join that network from the phone and use the address the
-> car shows; or join the car to your phone's hotspot instead.
-
-> **If the car probe is never reached in EITHER phase**, the wireless path itself is the problem, not the
-> firewall (phase B holds an accept rule open while you retry). Both the car's own Wi-Fi and a phone
-> hotspot commonly **isolate their clients**, so nothing can reach the head unit on them. What works is an
-> **ordinary Wi-Fi router / travel router with client (AP) isolation turned off**: join the car to it, put
-> the tool on the same network, and use the car's address on that interface. Also make sure the phone
-> actually stayed on that Wi-Fi — iOS falls back to cellular when it reports "No Internet Connection".
-
-> **If a tool still cannot connect, check what is listening.** The helper only handles the Wi-Fi and the
-> firewall — the **listener is the BeeM-Flash app on the car**. The car probe's *P2b* section says which
-> ports are up. `tcp 6801` is HSFZ/ENET, the port **MHD, E-Sys and ISTA** use; if it reads *NOT listening*
-> while 13400 (DoIP) is up, update the **app on the car** (Apps → Store) to **v2.30.0 or newer** and turn
-> **BRIDGE: ON**. No amount of firewall opening fixes a missing listener.
-
-> **Fill in "open car-Wi-Fi iface".** On a unit that cannot host its own AP this is the whole point of the
-> helper — installing with it empty opens nothing. Run **Check unit (AP probe)** first: it now fills the
-> field in for you with **`wifi`** — every Wi-Fi interface, i.e. the car's own Wi-Fi *and* a hotspot it joined — then install again. From BeeM-Flash v2.31 the install also checks the car's firewall and says outright if the bridge ports are being dropped.
-
-> **If `/etc` is read-only** the boot service cannot be written. The helper still starts — as a
-> *transient* supervised service where the unit has `systemd-run`, otherwise in the background — and the
-> install prints a **`boot:`** line telling you which. In that case it does **not** come back after a
-> head-unit restart: re-run the install after one.
-
-The **Install guide** button opens the full step-by-step (`tools/beem-flash/beem-bridge/INSTALL.md`), and
-**Bridge design & status** opens the design notes. **Developer probes → Car probe** is read-only: it maps
-the unit's network and tests whether a phone on the hotspot can reach a listener on the head unit.
+The Wireless Bridge is maintained separately through [BeeM-Flash](https://github.com/waliworld/BeeM-Flash).
+The standalone helper and its documentation are in `tools/beem-flash/`.
 
 ## Phone instead of a laptop: Bimmhacks Pocket
 

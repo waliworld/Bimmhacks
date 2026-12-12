@@ -27,7 +27,12 @@ This project bundles three upstream repositories, each copied unchanged except w
   interactive y/n prompts (the tool is driven non-interactively here). Their GUI redesign is vendored
   but unused — the Bimmhacks installer is the front end.
 - **Licence:** The Unlicense (public domain) — `tools/idrive7-8-ssh-root/LICENSE`.
-- Copied unchanged, minus `build/`, `dist/`, `data/enrollments/`, `data/logs/` and caches. The
+- **Follow-up review:** Upstream `main` at `b81ee6b` has three commits after the vendored base.
+  The programming-mode refusal guard and simulated regression tests from `e1d0bdd` are vendored.
+  The other two commits update the upstream README files. They document audio symptoms after
+  partial coding recovery and recommend E-Sys or ISTA for service recovery. The upstream backup
+  implementation is unchanged and upstream provides no `.ncd` writer.
+- The base copy excludes `build/`, `dist/`, `data/enrollments/`, `data/logs/` and caches. The
   shared flash assets in `data/assets/` are kept (the tool needs them). Per-car SSH keys the tool
   writes to `data/enrollments/<VIN>/` are never committed or shipped.
 - The installer calls its `ssh_enable.py` as a subprocess; it needs the `cryptography` Python
@@ -199,6 +204,25 @@ This project bundles three upstream repositories, each copied unchanged except w
   and the root ENABLE path through the server, all against the fake car).
 - `installer/bimmhacks_installer.py` is the window + CLI that drives all of the above. The flashing
   app, installer and Bimmhacks apps were developed by **Mr. Wali**.
+
+## References reviewed for native HU_MGU coding recovery
+
+- **BeeEmUu** has BMW diagnostics on E, F, and G series and a simulator. Its published feature status
+  keeps vehicle coding and flashing outside the plugin write capabilities. GPL-3.0-or-later.
+  [Feature status](https://github.com/ohgeeceee/beemuu/blob/main/docs/feature-status.md)
+- **BMW_HU_Info** lists MGU among its supported head units, while the NCD read/write demonstration
+  names Evo and Enav. The public tree at `c140b1d` contains a README alone, so the MGU coding workflow
+  cannot be verified from this repository. [Public tree](https://github.com/Viaszx/BMW_HU_Info/tree/c140b1d62ca59e0043a8c620eb390c96e6272c76)
+- **BimmerDaten** edits NCS Expert `.trc` files and exports `.MAN`. It works with BMW Standard Tools,
+  including a WinKFP helper. Its documented scope does not include HU_MGU CAFD or NCD recovery.
+  GPL-3.0. [Project documentation](https://github.com/zer02dev/BimmerDaten)
+- **BimmerUtility RemoteUtility** provides a free client for reading and writing backup files. Its
+  published workflow uses BimmerUtility's Backup Editor for CAFD injection and vehicle-order coding.
+  The vendor page documents the application workflow. It gives no embeddable SDK or confirmation
+  of support for Bimmhacks' raw NCD files and wiped HU_MGU CAFDs. [RemoteUtility](https://www.bimmerutility.com/remoteutility)
+
+These references document diagnostics and product workflows. A native integration still needs a
+documented, authorized HU_MGU write component and confirmation of wiped CAFD recovery on supported units.
 
 ## Updating to newer upstream versions
 

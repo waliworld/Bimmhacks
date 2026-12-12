@@ -7,8 +7,7 @@ What is proven here:
   - do_full_setup runs backup -> flash -> restore -> restart -> App Store in that order, reusing the single
     actions (the flash goes through do_root with the backup confirmed and the selected head unit)
   - it stops at the first failure, runs nothing after it, and says what is done and what is left
-  - a backup without coding data (versions only) is not "restored": that step becomes a TO DO (code by FA)
-    and the Store is held back until the coding is back
+  - missing, versions-only, wrong-VIN and corrupt coding backups stop the run before a flash
   - a flash needs a VIN and a head unit; a flash always takes the backup first
   - identify_car reads VIN + software family from ONE status read
   - list_coding_backups lists every car's backups newest first and skips unreadable files
@@ -21,12 +20,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, 'installer'))
 
 import bimmhacks_installer as bi          # noqa: E402
+import coding_backup as cb              # noqa: E402
 
 VIN = 'WBA12345678901234'
 CLI = os.path.join(REPO, 'installer', 'bimmhacks_installer.py')
@@ -48,11 +49,17 @@ class Harness(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix='oneclick-')
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        env = patch.dict(os.environ, {key: os.path.join(self.dir, key) for key in (
+            'BIMMHACKS_CODING_SIGNER', 'BIMMHACKS_CODING_TOOL', 'BIMMHACKS_MGU_SIGN_KEY')})
+        env.start()
+        self.addCleanup(env.stop)
         self.calls = []
         self.lines = []
         self.ncd = True
-        self.fail = None
-        real = {n: getattr(bi, n) for n in ('do_backup_coding', 'do_root', 'do_restore_coding',
+        self.snapshot_vin = VIN
+        self.corrupt = False
+        self.failed_step = None
+        real = {n: getattr(bi, n) for n in ('do_backup_coding', 'do_root', 'do_restore_coding', 'do_verify_coding',
                                             'do_restart_head_unit', 'do_store_install', 'find_node', 'find_ssh',
                                             'ip_from_key', 'newest_enrolled_key', 'CODING_BACKUP_DIR')}
         self.addCleanup(lambda: [setattr(bi, n, v) for n, v in real.items()])
@@ -63,21 +70,27 @@ class Harness(unittest.TestCase):
         def step(name, ret=None):
             def f(*a, **k):
                 self.calls.append((name, k))
-                if self.fail == name:
+                if self.failed_step == name:
                     raise bi.InstallerError('%s went wrong' % name)
                 return ret(*a, **k) if callable(ret) else ret
             return f
 
         def backup(log, vin=None, **k):
-            base = os.path.join(self.dir, 'coding-backup-%s-20261130T120000Z' % vin)
-            write_json(base + '.json', {'vin': vin, 'taken': '20261130T120000Z', 'ncd_captured': self.ncd,
-                                        'ncd_protocol': 'confirmed' if self.ncd else None, 'cafd': []})
-            write(base + '.txt', 'x')
-            return base + '.txt'
+            snap = {'schema': cb.SCHEMA, 'vin': self.snapshot_vin, 'taken': '20261130T120000Z',
+                    'ncd_captured': self.ncd, 'ncd_protocol': 'confirmed' if self.ncd else None,
+                    'cafd': [{'version': '000000AB', 'trip': '001.002.003'}],
+                    'coding': {'cafd': '000000AB', 'version': '001.002.003', 'dids': {'0x3000': 'abcd'}}
+                    if self.ncd else None}
+            path = cb.write(snap, self.dir, log=log)
+            if self.corrupt:
+                manifest = path[:-4] + '.json'
+                write(cb.ncd_files(manifest)[0], 'truncated')
+            return path
         bi.do_backup_coding = step('backup', backup)
         bi.do_root = step('flash', key)
         bi.do_restore_coding = step('restore', 0)
         bi.do_restart_head_unit = step('restart')
+        bi.do_verify_coding = step('verify', True)
         bi.do_store_install = step('store')
         bi.find_node = lambda: 'node'
         bi.find_ssh = lambda: 'ssh'
@@ -89,23 +102,67 @@ class Harness(unittest.TestCase):
 
 
 class FullSetup(Harness):
-    def test_store_is_held_until_coding_is_restored(self):
-        # a flash wipes the coding; with no signer/tool it is NOT written back in this run, so the Store
-        # (and its renderer) must NOT be attempted - it is held as a TO-DO until the coding is restored.
-        r = bi.do_full_setup(self.lines.append, VIN, 'id8-bdc3', ['backup', 'flash', 'restore', 'store'])
+    def assert_backup_only(self):
+        with self.assertRaisesRegex(bi.InstallerError, 'Automatic restore is unavailable'):
+            bi.do_full_setup(self.lines.append, VIN, 'id8-bdc3', ['flash', 'restore', 'store'])
+        self.assertEqual(self.order(), ['backup'])
+        self.assertTrue(cb.ncd_files(bi.latest_coding_backup(vin=VIN)))
+
+    def test_unavailable_automatic_restore_leaves_the_car_untouched(self):
+        self.assert_backup_only()
+
+    def test_local_file_and_bundled_examples_do_not_enable_automatic_restore(self):
+        write_json(os.environ['BIMMHACKS_MGU_SIGN_KEY'], {'type': 'bench'})
+        self.assertFalse(bi.coding_write_ready())
+        for key, value in [('BIMMHACKS_CODING_SIGNER', {'command': [sys.executable,
+                            os.path.join(bi.HERE, 'signer', 'mgu-sign')]}),
+                           ('BIMMHACKS_CODING_TOOL', {'restore': {'command': [sys.executable,
+                            os.path.join(bi.HERE, 'external', 'mgu-code-tool')]}})]:
+            write_json(os.environ[key], dict(value, type='command'))
+            self.assertFalse(bi.coding_write_ready())
+        self.assert_backup_only()
+
+    def test_missing_command_is_refused_without_running_it(self):
+        write_json(os.environ['BIMMHACKS_CODING_SIGNER'],
+                   {'type': 'command', 'command': [os.path.join(self.dir, 'missing')]})
+        self.assertFalse(bi.coding_write_ready())
+
+    @patch.object(bi, 'coding_signer_configured', return_value=True)
+    def test_missing_external_command_does_not_change_the_restore_method(self, _signer):
+        write_json(os.environ['BIMMHACKS_CODING_TOOL'],
+                   {'type': 'command', 'restore': {'command': [os.path.join(self.dir, 'missing')]}})
+        self.assert_backup_only()
+
+    def test_store_is_held_when_restore_is_explicitly_omitted(self):
+        r = bi.do_full_setup(self.lines.append, VIN, 'id8-bdc3', ['backup', 'flash', 'store'])
         self.assertEqual(self.order(), ['backup', 'flash'], 'the Store is not installed until coding is restored')
         flash = dict(self.calls)['flash']
         self.assertTrue(flash['backup_confirmed'])
         self.assertEqual(flash['arch'], 'id8-bdc3')
-        self.assertIsInstance(r, bi.Done)
+        self.assertIsInstance(r, bi.NeedsAttention)
         self.assertIn('DONE', str(r))
         self.assertIn('TO DO', str(r))          # restore is a saved-.ncd safety net; the Store waits on it
-        self.assertIn('.ncd', str(r))
+        self.assertIn('coding not restored yet', str(r))
+
+    @patch.object(bi, 'coding_signer_configured', return_value=True)
+    def test_pre_reset_match_keeps_verification_pending_without_store(self, _signer):
+        result = bi.do_full_setup(self.lines.append, VIN, 'id7', ['backup', 'restore'])
+        self.assertEqual(self.order(), ['backup', 'restore'])
+        self.assertIsInstance(result, bi.NeedsAttention)
+        self.assertIn('Run Verify coding', result)
+        self.assertNotIn('DONE    Restore coding', result)
+
+    @patch.object(bi, 'coding_signer_configured', return_value=True)
+    def test_missing_restore_result_does_not_count_as_success(self, _signer):
+        bi.do_restore_coding = lambda *args, **kwargs: None
+        with self.assertRaisesRegex(bi.InstallerError, 'no confirmed result'):
+            bi.do_full_setup(self.lines.append, VIN, 'id7', ['backup', 'restore', 'store'])
+        self.assertNotIn('store', self.order())
 
     def test_stops_at_the_first_failure(self):
-        self.fail = 'flash'
+        self.failed_step = 'flash'
         with self.assertRaises(bi.InstallerError) as cm:
-            bi.do_full_setup(self.lines.append, VIN, 'id7', ['backup', 'flash', 'restore', 'store'])
+            bi.do_full_setup(self.lines.append, VIN, 'id7', ['backup', 'flash', 'store'])
         self.assertEqual(self.order(), ['backup', 'flash'], 'nothing after the failed step may run')
         msg = str(cm.exception)
         self.assertIn('Stopped at "Flash + enable SSH"', msg)
@@ -118,10 +175,25 @@ class FullSetup(Harness):
         bi.coding_signer_configured = lambda: True
         self.addCleanup(setattr, bi, 'coding_signer_configured', real)
         r = bi.do_full_setup(self.lines.append, VIN, 'id8-bdc3', ['backup', 'flash', 'restore', 'store'])
-        self.assertEqual(self.order(), ['backup', 'flash', 'restore', 'restart', 'store'])
+        self.assertEqual(self.order(), ['backup', 'flash', 'restore', 'restart', 'verify', 'store'])
         self.assertTrue(dict(self.calls)['restore']['confirm'])
         self.assertTrue(dict(self.calls)['store']['restart'])
-        self.assertIn('DONE', str(r))
+        self.assertIn('verified after restart', r)
+        self.assertNotIsInstance(r, bi.NeedsAttention)
+
+    def test_store_is_held_when_coding_does_not_persist_after_restart(self):
+        real_signer, real_verify = bi.coding_signer_configured, bi.do_verify_coding
+        self.addCleanup(setattr, bi, 'coding_signer_configured', real_signer)
+        bi.coding_signer_configured = lambda: True
+
+        def verify(*args, **kwargs):
+            real_verify(*args, **kwargs)
+            return False
+
+        bi.do_verify_coding = verify
+        with self.assertRaisesRegex(bi.InstallerError, 'Coding recovery could not be verified after restart'):
+            bi.do_full_setup(self.lines.append, VIN, 'id7', ['flash', 'restore', 'store'])
+        self.assertEqual(self.order(), ['backup', 'flash', 'restore', 'restart', 'verify'])
 
     def test_store_is_held_when_the_signer_writes_values_but_the_cafd_does_not_return(self):
         # a signer IS configured and writes the coding VALUES, but the CAFD identifier does not come back
@@ -139,17 +211,27 @@ class FullSetup(Harness):
         self.assertEqual(self.order(), ['backup', 'flash', 'restore'],
                          'the CAFD did not return -> no restart, no Store')
         self.assertIn('CAFD', str(r))
-        self.assertIn('by FA', str(r))
+        self.assertIn('could not be confirmed', str(r))
+        self.assertTrue(any('by FA' in line for line in self.lines))
         self.assertIn('TO DO', str(r))
 
-    def test_store_is_held_when_there_is_no_coding_data_to_restore(self):
-        # versions-only backup AND a flash: the flash wipes the coding and we have no .ncd to write back,
-        # so the Store must NOT install onto default coding - it is held until HU_MGU is coded by FA.
+    def test_flash_stops_when_there_is_no_coding_data_to_restore(self):
         self.ncd = False
-        r = bi.do_full_setup(self.lines.append, VIN, 'id7', ['backup', 'flash', 'restore', 'store'])
-        self.assertEqual(self.order(), ['backup', 'flash'])
-        self.assertIn('code HU_MGU by FA', str(r))
-        self.assertIn('TO DO', str(r))
+        with self.assertRaisesRegex(bi.InstallerError, r'no usable \.ncd'):
+            bi.do_full_setup(self.lines.append, VIN, 'id7', ['backup', 'flash', 'restore', 'store'])
+        self.assertEqual(self.order(), ['backup'])
+
+    def test_flash_stops_on_a_corrupt_ncd(self):
+        self.corrupt = True
+        with self.assertRaisesRegex(bi.InstallerError, r'No intact \.ncd'):
+            bi.do_full_setup(self.lines.append, VIN, 'id7', ['flash'])
+        self.assertEqual(self.order(), ['backup'])
+
+    def test_flash_stops_when_the_backup_vin_differs(self):
+        self.snapshot_vin = 'WBA00000000000001'
+        with self.assertRaisesRegex(bi.InstallerError, r'backup VIN could not be confirmed'):
+            bi.do_full_setup(self.lines.append, VIN, 'id7', ['flash'])
+        self.assertEqual(self.order(), ['backup'])
 
     def test_a_flash_always_backs_up_first(self):
         bi.do_full_setup(self.lines.append, VIN, 'id7', ['flash'])
@@ -158,6 +240,11 @@ class FullSetup(Harness):
     def test_already_rooted_car_skips_the_flash(self):
         bi.do_full_setup(self.lines.append, VIN, None, ['backup', 'store'])
         self.assertEqual(self.order(), ['backup', 'store'], 'no restart without a coding restore')
+
+    def test_store_waits_for_requested_restore_even_without_a_flash(self):
+        result = bi.do_full_setup(self.lines.append, VIN, None, ['backup', 'restore', 'store'])
+        self.assertEqual(self.order(), ['backup'])
+        self.assertIn('coding not restored yet', str(result))
 
     def test_flash_needs_vin_and_head_unit(self):
         with self.assertRaises(bi.InstallerError):
@@ -195,11 +282,14 @@ class BackupList(unittest.TestCase):
                        {'vin': vin, 'taken': taken, 'ncd_captured': ncd,
                         'ncd_protocol': 'confirmed' if ncd else None, 'cafd': [{}, {}]})
         write(os.path.join(d, 'coding-backup-broken.json'), '{not json')
+        write(os.path.join(d, 'coding-backup-array.json'), '[]')
         write(os.path.join(d, 'notes.json'), '{}')
         rows = bi.list_coding_backups(d)
         self.assertEqual([r['vin'] for r in rows], ['WBS43AY0XRFR92816', 'WBA00000000000001'])
         self.assertEqual([r['ncd'] for r in rows], [True, False])
         self.assertEqual(rows[0]['cafds'], 2)
+        self.assertEqual(bi.latest_coding_backup(d), rows[0]['path'])
+        self.assertIsNone(bi.latest_coding_backup(d, '0000001'))
 
     def test_when_and_summary(self):
         self.assertEqual(bi.backup_when('20261128T191502Z'), '26-11-28 19:15')
@@ -255,6 +345,12 @@ class CommandLine(unittest.TestCase):
     def test_list_backups_runs(self):
         r = self.run_cli('list-backups')
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_pending_verification_is_nonzero(self):
+        with patch.object(bi, 'do_full_setup', return_value=bi.NeedsAttention('Verification pending')), \
+                patch('builtins.print'), self.assertRaises(SystemExit) as result:
+            bi.main(['full-setup', '--vin', VIN, '--no-flash', '--no-store'])
+        self.assertEqual(result.exception.code, 3)
 
 
 if __name__ == '__main__':

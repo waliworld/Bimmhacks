@@ -38,7 +38,11 @@ import binascii
 import datetime
 import json
 import os
+import re
 import sys
+import tempfile
+import time
+import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -51,6 +55,7 @@ if SSHROOT_DIR not in sys.path:
 import srec   # noqa: E402  the real NCD (S-record) file format
 
 SCHEMA = 3     # 3: coding stored as DID->bytes (real SREC .ncd); 2 was the per-CAFD guess
+VIN_RE = re.compile(r'[A-HJ-NPR-Z0-9]{17}')
 MAX_NCD_BYTES = 64 * 1024          # a sane cap per block; a real NCD is a few hundred bytes to a few KB
 
 
@@ -129,34 +134,35 @@ class CodingProtocol(object):
             raise CodingError('DiagnosticSessionControl 10 %02X refused%s.'
                               % (sub, '' if x is None else ' (NRC 0x%02X)' % x.nrc))
 
-    def read_did(self, did):
-        """-> bytes, or None if the DID does not read (NRC / no reply). Read-only."""
+    def read_did(self, did, *, strict=False):
+        """Read a coding block. A strict backup read treats only an out-of-range reply as the end."""
         d = self._did_bytes(did)
         x = self._uds(b'\x22' + d, self.hsfz.P_SVK)
-        if x is None or x.negative:
-            return None
-        body = x.data
-        if len(body) < 3 or body[0] != 0x62 or body[1:3] != d:
-            return None
-        return bytes(body[3:])
+        if x is not None and not x.negative and x.data[:3] == b'\x62' + d and len(x.data) > 3:
+            return bytes(x.data[3:])
+        if strict and (x is None or not x.negative or x.nrc != 0x31):
+            raise CodingError('Incomplete coding read at DID 0x%04X (missing, invalid or refused reply).' % did)
+        return None
+
+    def _begin_read(self, first_did):
+        self.session(0x03)
+        if self.read_did(first_did) is None:
+            try:
+                self.session(AUTHOR_SESSION)
+            except CodingError:
+                pass
 
     def read_coding(self):
         """Read the contiguous block of coding DIDs (did_start.. until the first that does not read).
         -> {did:int -> bytes}. Enters the extended session; tries the author session if the plain read
         is refused. No SecurityAccess (reading coding is not key-gated)."""
-        self.session(0x03)
-        if self.read_did(self.did_start) is None:
-            try:
-                self.session(AUTHOR_SESSION)
-            except CodingError:
-                pass
-        out, did = {}, self.did_start
-        while did <= self.did_max:
-            data = self.read_did(did)
+        self._begin_read(self.did_start)
+        out = {}
+        for did in range(self.did_start, self.did_max + 1):
+            data = self.read_did(did, strict=True)
             if data is None:
-                break
+                return out
             out[did] = data
-            did += 1
         return out
 
     def _security_access(self):
@@ -191,6 +197,17 @@ class CodingProtocol(object):
             else:
                 report['written'].append('0x%04X' % did)
         self._uds(b'\x31\x01' + self._did_bytes(FINALISE_ROUTINE))         # finalise / validate
+        acknowledged = set(report['written'])
+        for did, data in did_data.items():
+            tag = '0x%04X' % did
+            if tag not in acknowledged:
+                continue
+            try:
+                actual = self.read_did(did)
+            except self.hsfz.HsfzError:
+                actual = None
+            if actual != data:
+                report['failed'].append({'did': tag, 'why': 'coding could not be confirmed by read-back'})
         # Read the SVK back NOW (link still up, before the 11 01 reset) to see whether the CAFD identifier
         # was actually re-established. The CAFD lives in the SVK (22 F1 01), a DIFFERENT region from the
         # coding DIDs we just wrote (0x3000..), so a positive 2E on every DID does NOT prove the CAFD is
@@ -198,9 +215,12 @@ class CodingProtocol(object):
         # reads default/FFFFFFFF and the unit needs the CAFD set by FA coding (the exact post-flash step).
         try:
             live = self.diag.read_svk(self.client)
-            report['cafd_after'] = sorted({r.version_hex() for r in live.records if r.name == 'CAFD'})
+            records = _cafd_versions(live)
+            report['cafd_after'] = sorted({cafd_id for cafd_id, _ in records})
+            report['cafd_versions_after'] = sorted(records)
         except Exception as e:
             report['cafd_after'] = None
+            report['cafd_versions_after'] = None
             self.log('  (could not re-read the SVK/CAFD after the write: %s)' % e)
         if short_vin:
             self._uds(b'\x2E' + self._did_bytes(SHORT_VIN_DID) + short_vin.encode('ascii')[:7])
@@ -308,11 +328,21 @@ def collect(gateway='auto', mgu_ip=None, arch='id7', vin=None, log=print, read_n
     """Read the backup from the car. -> dict. Raises on a link that cannot be reached. The NCD read is
     best-effort: if the unit does not hand it over, the snapshot is still complete."""
     from mgu7 import diag, hsfz
-    client, gw, found_vin = _open_client(gateway, mgu_ip, vin, log)
-    snap = {'tool': 'bimmhacks coding backup', 'schema': SCHEMA, 'taken': _now(),
-            'gateway': gw, 'arch': arch, 'vin': found_vin, 'coding': None, 'ncd_captured': False,
-            'ncd_protocol': None}      # 'confirmed' once coding is read over the verified protocol
+    client, gw, discovered_vin = _open_client(gateway, mgu_ip, None, log)
     try:
+        expected_vin = (vin or '').strip().upper()
+        live_vin = _read_vin(client)
+        reported_vins = {v for v in (live_vin, discovered_vin) if v and VIN_RE.fullmatch(v)}
+        if len(reported_vins) > 1:
+            raise CodingError('The head unit and gateway report different VINs. Reconnect and identify the car.')
+        found_vin = next(iter(reported_vins), None)
+        if expected_vin and found_vin and expected_vin != found_vin:
+            raise CodingError('The car reports VIN %s, but you selected %s.' % (found_vin, expected_vin))
+        if not found_vin:
+            log('VIN could not be read from the car. This backup will be saved under Unknown VIN.')
+        snap = {'tool': 'bimmhacks coding backup', 'schema': SCHEMA, 'taken': _now(),
+                'gateway': gw, 'arch': arch, 'vin': found_vin, 'coding': None, 'ncd_captured': False,
+                'ncd_protocol': None}
         log('Reading software versions (SVK) ...')
         svk = diag.read_svk(client)
         snap['svk_summary'] = svk.summary()
@@ -343,13 +373,13 @@ def collect(gateway='auto', mgu_ip=None, arch='id7', vin=None, log=print, read_n
                 log('  coding read failed (%s) - keeping the SVK snapshot only.' % e)
                 did_data = {}
             if did_data:
-                cafd = (snap['cafd'] or [{}])[0]           # HU_MGU's CAFD: 'version' is the id, 'trip' the ver
+                cafd = next((c for c in snap['cafd'] if not _is_wiped_cafd(c['version'])), {})
                 snap['coding'] = {'cafd': cafd.get('version'), 'version': cafd.get('trip'),
                                   'dids': {'0x%04X' % d: binascii.hexlify(b).decode() for d, b in did_data.items()}}
                 snap['ncd_captured'] = True
-                snap['ncd_protocol'] = 'confirmed'         # a real SREC backup (verified format + read)
+                snap['ncd_protocol'] = 'confirmed' if cafd else None
                 total = sum(len(b) for b in did_data.values())
-                log('  Captured %d coding DIDs (0x%04X..0x%04X), %d bytes - a real SREC .ncd backup.'
+                log('  Captured %d coding DIDs (0x%04X..0x%04X), %d bytes.'
                     % (len(did_data), min(did_data), max(did_data), total))
             else:
                 log('  No coding DIDs read - the SVK snapshot (CAFD versions + VIN) is the backup. Restore by')
@@ -364,31 +394,37 @@ def collect(gateway='auto', mgu_ip=None, arch='id7', vin=None, log=print, read_n
 
 def write(snap, out_dir, log=print):
     os.makedirs(out_dir, exist_ok=True)
-    tag = (snap.get('vin') or 'unknown') + '-' + snap['taken']
+    tag = '%s-%s-%d-%s' % (snap.get('vin') or 'unknown', snap['taken'], time.time_ns(), uuid.uuid4().hex[:8])
     base = os.path.join(out_dir, 'coding-backup-' + tag)
     # the real SREC .ncd (Autel / E-Sys / BimmerUtility restore this), in a folder next to the manifest
     ncd_dir = base + '.ncd'
     written = []
     coding = snap.get('coding')
-    if coding and coding.get('dids') and coding.get('cafd'):
-        did_data = {int(k, 16): binascii.unhexlify(v) for k, v in coding['dids'].items()}
-        text = srec.write_ncd(coding['cafd'], coding['version'], did_data)
-        name = srec.ncd_filename(coding['cafd'], coding['version'])
-        os.makedirs(ncd_dir, exist_ok=True)
-        with open(os.path.join(ncd_dir, name), 'w', newline='', encoding='ascii') as f:
-            f.write(text)                 # S-record text, CRLF preserved
-        written.append(name)
+    export_error = 'the head unit did not report a usable CAFD'
+    if coding and coding.get('dids') and not _is_wiped_cafd(coding.get('cafd')):
+        try:
+            text = srec.write_ncd(coding['cafd'], coding['version'], _coding_from_backup(snap))
+            name = srec.ncd_filename(coding['cafd'], coding['version'])
+        except srec.SrecError as e:
+            export_error = str(e)
+        else:
+            os.makedirs(ncd_dir, exist_ok=True)
+            with open(os.path.join(ncd_dir, name), 'w', newline='', encoding='ascii') as f:
+                f.write(text)
+            written.append(name)
     snap = dict(snap, ncd_files=written)
-    with open(base + '.json', 'w', encoding='utf-8') as f:
-        json.dump(snap, f, indent=2)
+    if not written:
+        snap['ncd_protocol'] = None
 
-    confirmed = snap.get('ncd_protocol') == 'confirmed' and snap.get('ncd_captured')
-    if confirmed:
-        headline = ('This captured the car\'s coding as a real SREC .ncd (see the .ncd folder) - restore it with '
-                    'Autel / E-Sys / BimmerUtility. The CAFD versions + VIN are recorded too.')
+    if written:
+        headline = ('This captured the car\'s coding as a real SREC .ncd (see the .ncd folder). Restore it with '
+                    'E-Sys once the matching CAFD is present. The CAFD versions and VIN are recorded here.')
+    elif coding and coding.get('dids'):
+        headline = 'Coding bytes were saved in the JSON only. .ncd export unavailable (%s).' % export_error
+        log(headline)
     else:
         headline = ('This records WHICH coding versions were on the car (so you know exactly what to put back), but '
-                    'the coding DATA was not read: restore by coding HU_MGU by FA in E-Sys / BimmerCode / Autel.')
+                    'the coding DATA was not read. E-Sys vehicle-order coding can rebuild the factory values.')
     lines = ['BMW MGU coding backup (diagnostic link)',
              '=======================================',
              'Taken:   %s' % snap['taken'],
@@ -403,7 +439,7 @@ def write(snap, out_dir, log=print):
     if not snap.get('cafd'):
         lines.append('  (none read)')
     if written:
-        lines += ['', 'Coding data (real SREC .ncd - restore with Autel / E-Sys / BimmerUtility):']
+        lines += ['', 'Coding data (real SREC .ncd):']
         for n in written:
             lines.append('  ' + n)
     lines += ['', 'All software (SVK):']
@@ -416,6 +452,11 @@ def write(snap, out_dir, log=print):
                   '  ' + (', '.join(snap['dtcs']) or 'none')]
     with open(base + '.txt', 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
+    with tempfile.TemporaryDirectory(dir=out_dir) as staging:
+        manifest = os.path.join(staging, 'backup.json')
+        with open(manifest, 'w', encoding='utf-8') as f:
+            json.dump(snap, f, indent=2)
+        os.replace(manifest, base + '.json')
     log('Coding backup saved:')
     log('  ' + base + '.txt')
     log('  ' + base + '.json')
@@ -455,11 +496,126 @@ def preflight_backup(gateway='auto', mgu_ip=None, vin=None, out=None, log=print)
 
 
 def load_backup(path):
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise CodingError('The backup contains duplicate JSON fields. Select an intact backup.')
+        return fields
+
     with open(path, encoding='utf-8') as f:
-        snap = json.load(f)
-    if snap.get('schema') != SCHEMA or 'coding' not in snap:
+        snap = json.load(f, object_pairs_hook=unique_fields)
+    if not isinstance(snap, dict) or snap.get('schema') != SCHEMA or 'coding' not in snap:
         raise CodingError('%s is not a Bimmhacks coding backup (schema %d).' % (path, SCHEMA))
     return snap
+
+
+def ncd_files(backup_json):
+    """Return regular NCD files from the backup's sibling directory, without following symlinks."""
+    folder = os.path.splitext(backup_json)[0] + '.ncd'
+    if os.path.islink(folder) or not os.path.isdir(folder):
+        return []
+    with os.scandir(folder) as entries:
+        return sorted(e.path for e in entries if e.name.lower().endswith('.ncd') and e.is_file(follow_symlinks=False))
+
+
+def _cafd_pair(cafd_id, trip):
+    if not isinstance(cafd_id, str) or not re.fullmatch(r'[0-9A-Fa-f]{8}', cafd_id) or _is_wiped_cafd(cafd_id):
+        raise CodingError('The backup has an invalid CAFD identifier.')
+    if isinstance(trip, str):
+        if not re.fullmatch(r'[0-9]{1,3}(?:[._][0-9]{1,3}){2}', trip.strip()):
+            raise CodingError('The backup has an invalid CAFD version.')
+    elif not isinstance(trip, (list, tuple)) or any(type(v) is not int for v in trip):
+        raise CodingError('The backup has an invalid CAFD version.')
+    version = srec.version_tuple(trip)
+    if len(version) != 3 or any(not 0 <= v <= 255 for v in version):
+        raise CodingError('The backup has an invalid CAFD version.')
+    return cafd_id.upper(), version
+
+
+def _backup_cafds(backup):
+    """Return exact (CAFD ID, version triplet) pairs recorded by the backup."""
+    pairs = set()
+    for entry in backup.get('cafd') or []:
+        if not isinstance(entry, dict):
+            raise CodingError('The backup has an invalid CAFD record.')
+        cafd_id = entry.get('version')
+        if isinstance(cafd_id, str) and _is_wiped_cafd(cafd_id):
+            continue
+        pairs.add(_cafd_pair(cafd_id, entry.get('trip')))
+    return pairs
+
+
+def _coding_cafd(backup):
+    coding = backup.get('coding') or {}
+    pair = _cafd_pair(coding.get('cafd'), coding.get('version'))
+    if pair not in _backup_cafds(backup):
+        raise CodingError('The manifest associates its coding bytes with a different CAFD.')
+    return pair
+
+
+def _cafd_versions(svk):
+    return {(record.version_hex(), srec.version_tuple(record.trip_text()))
+            for record in svk.records if record.name == 'CAFD'}
+
+
+def _cafd_labels(records):
+    return [srec.ncd_filename(*record)[:-4] for record in sorted(records)]
+
+
+def inspect_ncd(path, backup=None):
+    """Validate an offline NCD and optionally compare it with a Bimmhacks manifest."""
+    try:
+        with open(path, encoding='ascii') as f:
+            ncd = srec.parse_ncd(f.read())
+    except (ValueError, srec.SrecError) as e:
+        raise CodingError('Invalid S-record NCD: %s' % e) from e
+    dids = ncd['did_data']
+    cafd_id, version = ncd['cafd_id'], ncd['version']
+    if not dids or _is_wiped_cafd(cafd_id):
+        raise CodingError('The NCD needs a real CAFD identifier and coding data.')
+    report = [srec.ncd_filename(cafd_id, version),
+              '%d coding blocks, %d bytes.' % (len(dids), sum(map(len, dids.values()))),
+              'Record checksums and declared record count match.' if ncd['record_count_verified'] else
+              'Record checksums match. The file has no declared record count.']
+    if backup is None:
+        report.append('The NCD carries no VIN. To check which VIN and coding values were recorded, select the backup manifest.')
+        return '\n'.join(report)
+    if (cafd_id, version) not in _backup_cafds(backup):
+        raise CodingError('The NCD CAFD identifier or version differs from the backup manifest.')
+    expected = _coding_from_backup(backup)
+    if expected and (cafd_id, version) != _coding_cafd(backup):
+        raise CodingError('The manifest associates its coding bytes with a different CAFD.')
+    if expected and dids != expected:
+        raise CodingError('The NCD coding bytes differ from the backup manifest.')
+    report.append('CAFD and coding bytes match the manifest.' if expected else
+                  'CAFD matches the manifest. The manifest has no coding bytes for comparison.')
+    vin = backup.get('vin') or ''
+    report.append('VIN recorded in the manifest: %s.' % vin if VIN_RE.fullmatch(vin) else
+                  'The manifest has no confirmed VIN.')
+    return '\n'.join(report)
+
+
+def check_flash_backup(backup_json, vin):
+    """Refuse an automatic flash unless the backup contains a usable NCD for the selected vehicle."""
+    snap = load_backup(backup_json)
+    if snap.get('vin') != vin.upper():
+        raise CodingError('The backup VIN could not be confirmed for the selected car.')
+    protocol = snap.get('ncd_protocol')
+    if not snap.get('ncd_captured') or protocol not in ('confirmed', 'external'):
+        raise CodingError('The backup has no usable .ncd. Keep the snapshot and obtain a complete coding backup.')
+    cafds = {_coding_cafd(snap)} if protocol == 'confirmed' else _backup_cafds(snap)
+    want = _coding_from_backup(snap) if protocol == 'confirmed' else None
+    for path in ncd_files(backup_json):
+        try:
+            with open(path, encoding='ascii') as stream:
+                ncd = srec.parse_ncd(stream.read())
+        except (OSError, ValueError, srec.SrecError):
+            continue
+        if (ncd['cafd_id'], ncd['version']) not in cafds or not ncd['did_data']:
+            continue
+        if want is None or (ncd['record_count_verified'] and ncd['did_data'] == want):
+            return protocol
+    raise CodingError('No intact .ncd matches the coding backup and its CAFD. Take a new backup before flashing.')
 
 
 def _read_vin(client):
@@ -482,39 +638,34 @@ def _is_wiped_cafd(v):
     return not v or set(v.upper()) <= {'F'}
 
 
-def _match_gate(backup, client, log):
-    """Make sure the car in front of us is the one the backup came from, then allow the write.
-
-    The strong, flash-proof identity check is the VIN (a flash does not change it). The CAFD check only
-    guards against writing one unit's coding onto a genuinely DIFFERENT unit / software level - so it must
-    NOT fire on a wiped/default CAFD, which is exactly what a flash leaves and exactly when restore is
-    needed. Returns the live SVK CAFD id set."""
-    from mgu7 import diag
-    live = diag.read_svk(client)
-    live_cafd = {r.version_hex() for r in live.records if r.name == 'CAFD'}
-    live_real = {v for v in live_cafd if not _is_wiped_cafd(v)}
-    want_cafd = {c['version'] for c in backup.get('cafd', []) if not _is_wiped_cafd(c.get('version'))}
-    if not want_cafd:
-        raise CodingError('The backup has no CAFD list; refusing to restore.')
-
-    # VIN first - it survives a flash and is the real "is this the same car" test.
+def _matching_vin(backup, client):
     want_vin = (backup.get('vin') or '').upper()
     car_vin = _read_vin(client)
-    if want_vin and car_vin and want_vin != car_vin:
+    if not VIN_RE.fullmatch(want_vin) or not VIN_RE.fullmatch(car_vin or ''):
+        raise CodingError('Could not confirm a valid VIN from both the car and backup.')
+    if want_vin != car_vin:
         raise CodingError('The car reports VIN %s but the backup is for %s - refusing.' % (car_vin, want_vin))
+    return car_vin
 
-    if not live_real:
+
+def _match_gate(backup, expected_cafds, client, log):
+    """Check the vehicle identity and versions of any installed CAFDs before a write."""
+    from mgu7 import diag
+    car_vin = _matching_vin(backup, client)
+    records = _cafd_versions(diag.read_svk(client))
+    live_cafd = {cafd_id for cafd_id, _ in records}
+    installed = {record for record in records if not _is_wiped_cafd(record[0])}
+
+    if not installed:
         # the car's coding identifier is wiped/default (post-flash). This is the restore scenario: proceed.
         log('The head unit coding identifier reads as wiped/default (%s) - the expected state after a flash. '
             'Restoring the backup\'s coding%s.'
             % (', '.join(sorted(live_cafd)) or 'absent', ' for VIN ' + car_vin if car_vin else ''))
         return live_cafd
-    if not want_cafd <= live_real:
-        raise CodingError('This car\'s CAFD versions do not match the backup (on the car: %s; backup: %s). This '
-                          'looks like a different unit or software level - refusing to write coding to it. (After '
-                          'a flash the CAFD should read as wiped/FFFFFFFF; a real mismatch here means a different '
-                          'unit.)' % (', '.join('CAFD_' + v for v in sorted(live_real)),
-                                      ', '.join('CAFD_' + v for v in sorted(want_cafd))))
+    if not expected_cafds <= installed:
+        raise CodingError('The installed CAFD versions do not match the backup. The head unit reports %s. '
+                          'The backup requires %s.' % (', '.join(_cafd_labels(installed)),
+                                                     ', '.join(_cafd_labels(expected_cafds))))
     return live_cafd
 
 
@@ -535,8 +686,23 @@ def default_security_key():
 
 def _coding_from_backup(backup):
     """{did:int -> bytes} from a schema-3 backup's coding block, or {}."""
-    dids = (backup.get('coding') or {}).get('dids') or {}
-    return {int(k, 16): binascii.unhexlify(v) for k, v in dids.items()}
+    coding = backup.get('coding') or {}
+    if not isinstance(coding, dict) or not isinstance(coding.get('dids', {}), dict):
+        raise CodingError('Invalid coding data in the backup.')
+    blocks = {}
+    for key, value in coding.get('dids', {}).items():
+        if not isinstance(key, str) or not re.fullmatch(r'(?:0[xX])?[0-9A-Fa-f]{4}', key):
+            raise CodingError('Invalid coding block identifier in the backup.')
+        did = int(key, 16)
+        if did in blocks:
+            raise CodingError('Duplicate coding block 0x%04X in the backup.' % did)
+        if not isinstance(value, str) or not value or len(value) > MAX_NCD_BYTES * 2:
+            raise CodingError('Invalid coding data for block 0x%04X.' % did)
+        try:
+            blocks[did] = binascii.unhexlify(value)
+        except ValueError as e:
+            raise CodingError('Invalid coding data for block 0x%04X.' % did) from e
+    return blocks
 
 
 def restore(backup, gateway='auto', mgu_ip=None, log=print, dry_run=False, confirm=False, security_key=None):
@@ -553,12 +719,16 @@ def restore(backup, gateway='auto', mgu_ip=None, log=print, dry_run=False, confi
     if not dry_run and not confirm:
         raise CodingError('Refusing to write coding without confirmation. A wrong coding write can leave the HMI '
                           'partly-coded. Re-run with the confirmation. A dry run (--dry-run) writes nothing.')
+    expected_cafds = _backup_cafds(backup)
+    if not expected_cafds:
+        raise CodingError('The backup has no valid CAFD identifier and version to verify.')
+    _coding_cafd(backup)
     if security_key is None:
         security_key = default_security_key()    # the built-in key, if one is installed and verified
     client, gw, _ = _open_client(gateway, mgu_ip, backup.get('vin'), log)
     report = {'written': [], 'failed': [], 'dry_run': dry_run}
     try:
-        cafd_before = _match_gate(backup, client, log)
+        cafd_before = _match_gate(backup, expected_cafds, client, log)
         log('Backup matches this car (VIN; a wiped/default CAFD after a flash is expected) - %d coding DIDs.'
             % len(did_data))
         if dry_run:
@@ -571,52 +741,64 @@ def restore(backup, gateway='auto', mgu_ip=None, log=print, dry_run=False, confi
         short_vin = (backup.get('vin') or '')[-7:] or None
         r = proto.write_coding(did_data, short_vin=short_vin)    # raises before any write if no key provider
         report['written'], report['failed'] = r['written'], r['failed']
-        # Did the CAFD identifier itself come back? The netto writes above restore the coding VALUES; the
-        # CAFD lives in the SVK (a separate region) and only returns if finalise re-derived it. Read it back.
-        want_cafd = {c['version'] for c in backup.get('cafd', []) if not _is_wiped_cafd(c.get('version'))}
-        cafd_after = r.get('cafd_after')
-        after_real = {v for v in (cafd_after or []) if not _is_wiped_cafd(v)}
-        report['cafd_before'] = sorted(cafd_before or [])
-        report['cafd_after'] = sorted(cafd_after or [])
-        report['cafd_restored'] = (None if cafd_after is None
-                                   else bool(after_real & want_cafd) or (bool(after_real) and not want_cafd))
+        versions_after = r['cafd_versions_after']
+        report['cafd_before'] = sorted(cafd_before)
+        report['cafd_after'] = r['cafd_after'] or []
+        report['cafd_restored'] = None if versions_after is None else expected_cafds <= set(versions_after)
+        report['cafd_versions_after'] = _cafd_labels(versions_after or [])
+        report['cafd_missing'] = None if versions_after is None else _cafd_labels(expected_cafds.difference(versions_after))
     finally:
         try:
             client.close()
         except OSError:
             pass
     if report['failed']:
-        log('RESTORE INCOMPLETE: %d DID(s) were refused - finish with Autel / E-Sys from the saved .ncd.'
+        log('RESTORE INCOMPLETE: %d coding block(s) failed to write or verify.'
             % len(report['failed']))
+        for failed in report['failed']:
+            log('  %s: %s.' % (failed['did'], failed['why']))
     elif report.get('cafd_restored') is False:
-        log('Coding VALUES were written, but the CAFD identifier still reads as default/FFFFFFFF (%s): the netto '
-            'write did NOT re-register the CAFD. This unit needs the CAFD set by FA coding (E-Sys / BimmerCode) or '
-            'an external tool that does the FA/SVT step - the App Store is held until the CAFD is back.'
-            % (', '.join('CAFD_' + v for v in report['cafd_after']) or 'absent'))
+        log('Coding values matched on read-back. Expected CAFD missing or at a different version: %s.'
+            % ', '.join(report['cafd_missing']))
+        log('CAFD reported by the head unit: ' + (', '.join(report['cafd_versions_after']) or 'none'))
     elif report.get('cafd_restored') is None:
-        log('Coding restore wrote every DID positively, but the CAFD could not be re-read to confirm it is '
-            're-established - verify the SVK (22 F1 01) before relying on the App Store.')
+        log('Coding values matched on read-back. CAFD recovery could not be confirmed because the software list '
+            'could not be read. Verify it before installing the Store.')
     else:
-        log('Coding restore complete: every DID was written positively AND the CAFD identifier is re-established '
-            '(%s) - the unit is fully coded, no FA coding needed.'
-            % (', '.join('CAFD_' + v for v in report['cafd_after']) or 'confirmed'))
+        log('Every coding block and expected CAFD version matched before reset. '
+            'Verify again after the head unit restarts to confirm that the coding persisted.')
     return report
 
 
 def verify(backup, gateway='auto', mgu_ip=None, log=print):
-    """Read-only: compare the car's current coding to the backup, DID by DID. Writes nothing. -> dict."""
+    """Compare the head unit's exact CAFD versions and coding blocks to a saved backup, read-only."""
     from mgu7 import diag, hsfz
     want = _coding_from_backup(backup)
     if not want:
         raise CodingError('This backup has no coding data to compare against.')
+    expected_cafds = _backup_cafds(backup)
+    if not expected_cafds:
+        raise CodingError('This backup has no valid CAFD version to compare against.')
+    _coding_cafd(backup)
     client, gw, _vin = _open_client(gateway, mgu_ip, backup.get('vin'), log)
     report = {'same': [], 'different': [], 'unreadable': []}
     try:
-        _match_gate(backup, client, log)
-        live = CodingProtocol(client, diag, hsfz, log=log).read_coding()
-        for did in sorted(want):
+        car_vin = _matching_vin(backup, client)
+        live = diag.read_svk(client)
+        present = _cafd_versions(live)
+        report['cafd_missing'] = _cafd_labels(expected_cafds - present)
+        if report['cafd_missing']:
+            log('Expected CAFD missing or at a different version: ' + ', '.join(report['cafd_missing']))
+            installed = {record for record in present if not _is_wiped_cafd(record[0])}
+            log('CAFD reported by the head unit: ' + (', '.join(_cafd_labels(installed)) or 'none'))
+        else:
+            log('All expected CAFD identifiers and versions match VIN %s.' % car_vin)
+        proto = CodingProtocol(client, diag, hsfz, log=log)
+        dids = sorted(want)
+        proto._begin_read(dids[0])
+        for did in dids:
             tag = '0x%04X' % did
-            got = live.get(did)
+            got = proto.read_did(did)
             if got is None:
                 report['unreadable'].append(tag)
                 log('  %s: could not read from the car now.' % tag)
@@ -675,12 +857,12 @@ def main(argv=None):
         bk = load_backup(a.backup)
         if a.action == 'verify':
             r = verify(bk, gateway=a.gateway, mgu_ip=a.mgu_ip, log=log)
-            return 0 if not r['different'] and not r['unreadable'] else 1
+            return 1 if r['different'] or r['unreadable'] or r['cafd_missing'] else 0
         r = restore(bk, gateway=a.gateway, mgu_ip=a.mgu_ip, log=log, dry_run=a.dry_run, confirm=a.confirm_restore)
         if r['failed']:
             return 1
-        if r.get('cafd_restored') is False:
-            return 3     # coding VALUES written, but the CAFD identifier did not come back (needs FA/SVT)
+        if not a.dry_run and r.get('cafd_restored') is not True:
+            return 3     # coding values written, but CAFD recovery was not confirmed
         return 0
     except CodingError as e:
         print('ERROR: ' + str(e), file=sys.stderr, flush=True)

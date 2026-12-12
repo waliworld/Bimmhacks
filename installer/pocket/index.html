@@ -214,7 +214,7 @@
 
   function api(path, opts) {
     opts = opts || {};
-    opts.headers = Object.assign({ 'X-Pocket-Pin': pin }, opts.headers || {});
+    opts.headers = Object.assign({}, opts.headers || {}, { 'X-Pocket-Pin': pin });
     if (opts.body && typeof opts.body !== 'string') { opts.body = JSON.stringify(opts.body); opts.headers['Content-Type'] = 'application/json'; }
     return fetch(path, opts).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
@@ -290,11 +290,28 @@
       ? 'Store package on the box: ready (installs without internet on the box).'
       : 'Store package on the box: not downloaded yet - the install fetches it from GitHub, so the box needs internet then (or download it now with the button below while the box is online).';
     var snaps = $('#snaps');
-    if (s.snapshots.length) {
-      snaps.innerHTML = s.snapshots.slice().reverse().map(function (n) {
-        return '<li><a href="/api/download?snapshot=' + encodeURIComponent(n) + '&pin=' + encodeURIComponent(pin) + '">' + n + '</a></li>';
-      }).join('');
-    } else { snaps.innerHTML = '<li>None yet.</li>'; }
+    snaps.textContent = '';
+    s.snapshots.slice().reverse().forEach(function (name) {
+      var item = document.createElement('li');
+      var suffix = encodeURIComponent(name) + '&pin=' + encodeURIComponent(pin);
+      var file = document.createElement('a');
+      file.href = '/api/download?snapshot=' + suffix;
+      file.textContent = name;
+      item.appendChild(file);
+      if (name.startsWith('coding-backup-') && name.endsWith('.json')) {
+        var bundle = document.createElement('a');
+        bundle.href = '/api/download?backup=' + suffix;
+        bundle.textContent = 'Download backup ZIP';
+        item.appendChild(document.createTextNode(' · '));
+        item.appendChild(bundle);
+      }
+      snaps.appendChild(item);
+    });
+    if (!s.snapshots.length) {
+      var empty = document.createElement('li');
+      empty.textContent = 'None yet.';
+      snaps.appendChild(empty);
+    }
     var box = s.box, bits = [];
     if (box.enet.length) { bits.push('ENET link ' + box.enet.join(', ')); } else { bits.push('no ENET link-local address yet'); }
     if (!box.ssh) { bits.push('no ssh on the box'); }

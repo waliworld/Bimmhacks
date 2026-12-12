@@ -54,8 +54,9 @@ installer, the same safety gates — and the phone is only the screen.
 2. On the phone: join Wi-Fi **Bimmhacks-Pocket**, open **http://10.42.0.1:8080/** (Safari: *Share →
    Add to Home Screen* makes it an icon). Enter the PIN if you set one.
 3. **Car**: type the VIN or press **Detect VIN**; pick the head unit (id7 for iDrive 7).
-4. **Step 1 · Root access**: **Back up coding** (the snapshot is saved on the box — download it from
-   the list), take a BimmerCode / E-Sys backup too, tick the confirmation, **Flash + enable SSH**.
+4. **Step 1 · Root access:** Select **Back up coding**. In **Coding backups on the box**, select **Download
+   backup ZIP** to save the manifest, report, and any `.ncd` files to your phone. If the report lists only
+   software versions, get a complete backup with a supported coding tool before confirming the flash.
    The unit reboots; a few minutes. Keep the phone awake or come back: the box keeps working and the
    page catches up with the log. When it finishes the key is saved on the box — **Download key
    bundle** keeps a copy on the phone.

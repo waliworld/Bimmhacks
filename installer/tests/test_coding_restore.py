@@ -107,12 +107,28 @@ class CodingEngine(unittest.TestCase):
             bk = self.backup()
             r = cb.verify(bk, gateway='127.0.0.1', log=quiet)
             self.assertEqual((r['same'], r['different'], r['unreadable']), (self.ALL_DIDS, [], []))
+            self.assertEqual(r['cafd_missing'], [])
             car.coding_store[0x3000] = b'\x99\x99\x99\x99'     # coding changed on the car
-            del car.coding_store[0x3005]                        # and the last DID now unreadable (a gap)
+            del car.coding_store[0x3002]                        # a gap must not hide subsequent DIDs
             r = cb.verify(bk, gateway='127.0.0.1', log=quiet)
             self.assertEqual(r['different'], ['0x3000'])
-            self.assertEqual(r['same'], ['0x3001', '0x3002', '0x3003', '0x3004'])
-            self.assertEqual(r['unreadable'], ['0x3005'])
+            self.assertEqual(r['same'], ['0x3001', '0x3003', '0x3004', '0x3005'])
+            self.assertEqual(r['unreadable'], ['0x3002'])
+
+    def test_verify_requires_the_exact_cafd_even_if_all_bytes_match(self):
+        with FakeCar(vin=VIN) as car:
+            bk = self.backup()
+            request_start = len(car.requests)
+            car.svk = [(kind, ident, major, minor, patch + (ident == 0xAB))
+                       for kind, ident, major, minor, patch in DEFAULT_SVK]
+            path = next(os.path.join(self.out, f) for f in os.listdir(self.out) if f.endswith('.json'))
+            result = subprocess.run([sys.executable, cb.__file__, 'verify', '--backup', path,
+                                     '--gateway', '127.0.0.1'], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn('Expected CAFD missing or at a different version: CAFD_000000AB_012_034_056', result.stdout)
+            self.assertIn('CAFD_000000AB_012_034_057', result.stdout)
+            self.assertEqual(result.stdout.count('matches the backup'), len(bk['coding']['dids']))
+            self.assertTrue({p[0] for _, p in car.requests[request_start:]} <= {0x22, 0x10})
 
     def test_dry_run_writes_nothing_and_needs_no_key(self):
         with FakeCar(vin=VIN) as car:
@@ -193,6 +209,16 @@ class CodingEngine(unittest.TestCase):
             self.assertIn('do not match', str(e.exception))
             self.assertNotIn(0x2E, {p[0] for _, p in car.requests[n:]}, 'a mismatched unit is never written to')
 
+    def test_gate_refuses_a_different_version_of_the_same_cafd(self):
+        with FakeCar(vin=VIN) as car:
+            backup = self.backup()
+            car.svk = [(kind, ident, major, minor, patch + (ident == 0xAB))
+                       for kind, ident, major, minor, patch in DEFAULT_SVK]
+            before = len(car.requests)
+            with self.assertRaisesRegex(cb.CodingError, 'CAFD_000000AB_012_034_057'):
+                cb.restore(backup, gateway='127.0.0.1', log=quiet, confirm=True, security_key=KEY)
+            self.assertTrue({payload[0] for _, payload in car.requests[before:]} <= {0x22})
+
     def test_gate_refuses_a_different_vin(self):
         with FakeCar(vin=VIN):
             bk = self.backup()
@@ -233,11 +259,19 @@ class CodingEngine(unittest.TestCase):
             self.assertTrue(r['written'])
             self.assertIs(r['cafd_restored'], False, 'the CAFD did not come back - restore must say so')
             self.assertEqual(r['cafd_after'], ['FFFFFFFF'])
-            self.assertTrue(any('did NOT re-register' in l or 'still reads as default' in l for l in lines))
+            self.assertTrue(any('Expected CAFD missing or at a different version' in line for line in lines))
+
+    def test_acknowledged_write_requires_matching_readback(self):
+        with FakeCar(vin=VIN, coding_write='lie') as car:
+            backup = self.backup()
+            car.coding_store[0x3000] = b'changed'
+            result = cb.restore(backup, gateway='127.0.0.1', log=quiet, confirm=True, security_key=KEY)
+        self.assertIn('0x3000', result['written'])
+        self.assertEqual([block['did'] for block in result['failed']], ['0x3000'])
 
     def test_restore_confirms_the_cafd_when_finalise_reestablishes_it(self):
         # A car whose finalise DOES re-derive the CAFD from the netto store: after the write the SVK reads
-        # the real CAFD again, so restore reports cafd_restored True and "fully coded, no FA coding needed".
+        # the real CAFD again, so the pre-reset read-back confirms recovery.
         with FakeCar(vin=VIN):
             bk = self.backup()
         flashed_svk = [(1, 0x00000001, 1, 2, 3), (6, 0x00003F36, 30, 16, 6), (5, 0xFFFFFFFF, 255, 255, 255)]
@@ -247,7 +281,18 @@ class CodingEngine(unittest.TestCase):
             self.assertEqual(r['failed'], [])
             self.assertIs(r['cafd_restored'], True, 'the CAFD is back in the SVK')
             self.assertIn('000000AB', r['cafd_after'])
-            self.assertTrue(any('fully coded' in l for l in lines))
+            self.assertTrue(any('matched before reset' in line for line in lines))
+
+    def test_restore_is_incomplete_when_only_the_cafd_id_returns(self):
+        with FakeCar(vin=VIN) as car:
+            backup = self.backup()
+            car.rederive_cafd = [(kind, ident, major, minor, patch + (ident == 0xAB))
+                                 for kind, ident, major, minor, patch in DEFAULT_SVK]
+            result = cb.restore(backup, gateway='127.0.0.1', log=quiet, confirm=True, security_key=KEY)
+        self.assertEqual(result['failed'], [])
+        self.assertIn('000000AB', result['cafd_after'])
+        self.assertFalse(result['cafd_restored'])
+        self.assertEqual(result['cafd_missing'], ['CAFD_000000AB_012_034_056'])
 
     def test_a_refused_write_is_reported_not_hidden(self):
         with FakeCar(vin=VIN, coding_write=False) as car:

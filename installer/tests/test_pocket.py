@@ -361,7 +361,7 @@ class ReadOnlyActions(unittest.TestCase):
             self.assertEqual(rest['next'], first['next'])
 
     def test_coding_snapshot_is_written_and_downloadable(self):
-        with Box() as box, FakeCar(vin=VIN) as car:
+        with Box(pin='1234') as box, FakeCar(vin=VIN) as car:
             box.call('/api/car', {'vin': VIN, 'gateway': '127.0.0.1', 'ip': '127.0.0.1'})
             st, r = box.run('backup-coding')
             self.assertEqual(st, 202, r)
@@ -376,7 +376,16 @@ class ReadOnlyActions(unittest.TestCase):
             js = [n for n in names if n.endswith('.json')][0]
             st, data = box.call('/api/download?snapshot=' + js, raw=True)
             self.assertEqual(st, 200)
-            self.assertEqual(json.loads(data.decode('utf-8'))['vin'], VIN)
+            manifest = json.loads(data.decode('utf-8'))
+            self.assertEqual(manifest['vin'], VIN)
+            self.assertEqual(box.call('/api/download?backup=' + js, pin='wrong')[0], 401)
+            st, data = box.call('/api/download?backup=' + js, raw=True)
+            self.assertEqual(st, 200)
+            with zipfile.ZipFile(BytesIO(data)) as archive:
+                self.assertEqual(set(archive.namelist()), {
+                    js, js[:-5] + '.txt', js[:-5] + '.ncd/' + manifest['ncd_files'][0],
+                })
+            self.assertEqual(box.call('/api/download?backup=../config.json')[0], 400)
             for bad in ('../config.json', 'config.json', '', 'x/y.json'):
                 st, _ = box.call('/api/download?snapshot=' + bad, raw=True)
                 self.assertIn(st, (400, 404), bad)

@@ -35,6 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import bimmhacks_installer as bi  # noqa: E402
+import coding_backup as cb  # noqa: E402
 
 PAGE_DIR = os.path.join(HERE, 'pocket')
 # the Store package, downloaded onto the box while it has internet (setup-box.sh, or the page's button):
@@ -237,10 +238,12 @@ class Pocket(object):
 
     def snapshots(self):
         try:
-            names = sorted(n for n in os.listdir(self.backups) if n.endswith(('.json', '.txt')))
+            with os.scandir(self.backups) as entries:
+                files = [(e.stat(follow_symlinks=False).st_mtime_ns, e.name) for e in entries
+                         if e.name.endswith(('.json', '.txt')) and e.is_file(follow_symlinks=False)]
         except OSError:
             return []
-        return names[-20:]
+        return [name for _, name in sorted(files)[-20:]]
 
     # -- the worker -------------------------------------------------------------------------------
     def start(self, action, fn):
@@ -301,14 +304,23 @@ class Pocket(object):
             if not bk or not os.path.isfile(bk):
                 raise Refused('No coding backup to use. Take one with "Back up coding" first.')
             if action == 'verify-coding':
-                return self.start(action, lambda: bi.do_verify_coding(log, bk, ip=mgu_ip, gateway=gateway, arch=arch))
+                def verify():
+                    if not bi.do_verify_coding(log, bk, ip=mgu_ip, gateway=gateway, arch=arch):
+                        raise bi.InstallerError('Coding verification did not pass. See the activity log.')
+                    return 'Coding values and CAFD versions match the backup.'
+                return self.start(action, verify)
             dry = bool(body.get('dry_run'))
             if not dry and not body.get('confirm_restore'):
                 raise Refused('Restoring coding is experimental and can leave the HMI partly-coded. Tick the '
                               'confirmation (or run a dry run first).')
 
             def fn():
-                bi.do_restore_coding(log, bk, ip=mgu_ip, gateway=gateway, arch=arch, dry_run=dry, confirm=not dry)
+                code = bi.do_restore_coding(log, bk, ip=mgu_ip, gateway=gateway, arch=arch,
+                                            dry_run=dry, confirm=not dry)
+                if code == 3:
+                    raise bi.InstallerError('CAFD recovery could not be confirmed. See the activity log.')
+                if dry:
+                    return 'Dry run finished. See the activity log for the planned changes.'
             return self.start(action, fn)
 
         if action in ROOT_ACTIONS:
@@ -393,7 +405,30 @@ class Pocket(object):
     def snapshot_file(self, name):
         if not name or name != os.path.basename(name) or name not in self.snapshots():
             raise Refused('No such snapshot.')
-        return os.path.join(self.backups, name)
+        path = os.path.join(self.backups, name)
+        if os.path.islink(path) or not os.path.isfile(path):
+            raise Refused('No such snapshot.')
+        return path
+
+    def snapshot_zip(self, name):
+        manifest = self.snapshot_file(name)
+        if not name.endswith('.json'):
+            raise Refused('Choose the JSON manifest for this coding backup.')
+        try:
+            cb.load_backup(manifest)
+        except (ValueError, cb.CodingError) as e:
+            raise Refused('This file is not a valid coding backup manifest.') from e
+        base = os.path.splitext(manifest)[0]
+        stem = os.path.basename(base)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as archive:
+            archive.write(manifest, name)
+            report = base + '.txt'
+            if os.path.isfile(report) and not os.path.islink(report):
+                archive.write(report, stem + '.txt')
+            for path in cb.ncd_files(manifest):
+                archive.write(path, stem + '.ncd/' + os.path.basename(path))
+        return stem + '.zip', buf.getvalue()
 
     def key_zip(self):
         """the car's key bundle (the folder the root tool wrote), zipped for the phone's Files app"""
@@ -439,7 +474,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         if name:
-            self.send_header('Content-Disposition', 'attachment; filename="%s"' % name)
+            safe_name = re.sub(r'[^\w. -]', '_', name, flags=re.ASCII)
+            self.send_header('Content-Disposition', 'attachment; filename="%s"' % safe_name)
         self.end_headers()
         self.wfile.write(data)
 
@@ -493,6 +529,9 @@ class Handler(BaseHTTPRequestHandler):
                 lines, nxt = self.pocket.log_since(since)
                 return self.send_json({'lines': lines, 'next': nxt})
             if path == '/api/download':
+                if query.get('backup'):
+                    name, data = self.pocket.snapshot_zip(query['backup'][0])
+                    return self.send_file(data, 'application/zip', name)
                 if query.get('key'):
                     name, data = self.pocket.key_zip()
                     return self.send_file(data, 'application/zip', name)

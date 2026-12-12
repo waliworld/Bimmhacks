@@ -22,23 +22,22 @@ Backup:   keyless 0x22 read (always, no credential)
              → call the external tool to capture the real .ncd
 Restore:  external coding tool, if configured        (your tool writes it)
           └─ else coding signer, if configured        (we write 0x2E, tool signs 27 02)
-             └─ else saved .ncd + Autel / E-Sys       (safe manual fallback)
+             └─ else keep the backup and stop before a requested flash
 ```
 
-So you can run **signer-only** on cars you code yourself, and **full handoff** on cars where your other
-tool owns coding — same one-click, chosen automatically.
+The signer option requires a native capture. When Flash and Restore are both selected, One-click stops
+before flashing if the matching restore configuration is missing or points to a bundled example.
+After an external restore, verify coding and CAFD versions after restart. The Store waits for manual verification.
 
 ## Set it up (local command tool)
 
 1. `cp installer/mgu-coding-tool.sample.json installer/mgu-coding-tool.json`
    (git-ignored, never packaged). Configure only the handoff you want — delete the `backup` block to keep
    the keyless backup, delete `restore` to fall back to the signer.
-2. Point `command` at the absolute path of `installer/external/mgu-code-tool`.
-3. Wire your real tool into `do_backup()` / `do_restore()` in `installer/external/mgu-code-tool`.
-4. Check: `python3 installer/coding_external.py` → "External coding tool configured for: …".
-
-Until the stub's `do_backup()` / `do_restore()` are wired, it writes / accepts a **placeholder** `.ncd`
-and warns on stderr, so the whole one-click flow can be dry-run end to end first.
+2. Check that the configured executable is available. The bundled `mgu-code-tool` is a test example.
+   Its placeholder files and success messages cannot establish recovery.
+3. The output of `python3 installer/coding_external.py` lists configured operations. The vehicle still needs
+   to authorize the operation and the operator must verify the result.
 
 ## The contract
 

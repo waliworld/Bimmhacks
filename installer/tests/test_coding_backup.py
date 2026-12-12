@@ -142,6 +142,37 @@ class CodingSnapshot(unittest.TestCase):
         for _dst, payload in requests:      # no write, clear, reset, security-access or reprogram
             self.assertNotIn(payload[0], (0x2E, 0x2F, 0x31, 0x14, 0x11, 0x27, 0x34, 0x36, 0x37, 0x3D, 0x85))
 
+    def test_manual_gateway_uses_live_vin_and_refuses_a_mismatch(self):
+        with FakeCar(vin=VIN):
+            snap = coding_backup.collect(gateway='127.0.0.1', log=quiet, read_ncd=False)
+            self.assertEqual(snap['vin'], VIN)
+            with self.assertRaisesRegex(coding_backup.CodingError, 'you selected'):
+                coding_backup.collect(gateway='127.0.0.1', vin='WBA00000000000001', log=quiet)
+
+    def test_failed_read_does_not_publish_partial_coding_as_an_ncd(self):
+        class InterruptedRead(FakeCar):
+            def answer(self, dst, payload):
+                if payload == b'\x22\x30\x02':
+                    return b'\x7F\x22\x22'
+                return super().answer(dst, payload)
+
+        with InterruptedRead(vin=VIN):
+            snap = coding_backup.collect(gateway='127.0.0.1', log=quiet)
+        self.assertIsNone(snap['coding'])
+        self.assertFalse(snap['ncd_captured'])
+
+    def test_missing_cafd_and_repeated_capture_keep_the_json_backups(self):
+        with FakeCar(vin=VIN, svk=[(5, 0xFFFFFFFF, 255, 255, 255)]):
+            snap = coding_backup.collect(gateway='127.0.0.1', log=quiet)
+        first = coding_backup.write(snap, self.out, log=quiet)
+        second = coding_backup.write(snap, self.out, log=quiet)
+        self.assertNotEqual(first, second)
+        saved = coding_backup.load_backup(first[:-4] + '.json')
+        self.assertTrue(saved['coding']['dids'])
+        self.assertEqual(saved['ncd_files'], [])
+        self.assertIsNone(saved['ncd_protocol'])
+        self.assertEqual(bi.latest_coding_backup(self.out), second[:-4] + '.json')
+
     def test_vin_comes_from_discovery_not_the_command_line(self):
         from mgu7 import discovery
         real = discovery.discover
@@ -229,6 +260,85 @@ class VinParsing(unittest.TestCase):
 
     def test_not_reported_means_none(self):
         self.assertIsNone(self.run_with(['Found 1 ENET gateway. | VIN: not reported']))
+
+
+class OfflineNcdInspection(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = os.path.join(folder.name, 'sample.ncd')
+        self.manifest = os.path.join(folder.name, 'sample.json')
+        self.backup = {'schema': coding_backup.SCHEMA, 'vin': VIN,
+                       'cafd': [{'version': '000000AB', 'trip': '012.034.056'}],
+                       'coding': {'cafd': '000000AB', 'version': '012.034.056', 'dids': {'0x3000': '112233'}}}
+        with open(self.manifest, 'w', encoding='utf-8') as f:
+            json.dump(self.backup, f)
+
+    def write_ncd(self, data, *, version=(12, 34, 56), counted=True):
+        text = coding_backup.srec.write_ncd('000000AB', version, {0x3000: data})
+        if not counted:
+            text = '\n'.join(text.splitlines()[:-1])
+        with open(self.path, 'w', encoding='ascii') as f:
+            f.write(text)
+
+    def test_desktop_cli_inspects_ncd_and_manifest_offline(self):
+        self.write_ncd(b'\x11\x22\x33')
+        result = subprocess.run([sys.executable, bi.__file__, 'inspect-ncd', '--ncd', self.path,
+                                 '--backup', self.manifest], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('CAFD_000000AB_012_034_056.ncd', result.stdout)
+        self.assertIn('CAFD and coding bytes match', result.stdout)
+        self.assertIn(VIN, result.stdout)
+
+    def test_rejects_a_different_cafd_version_or_coding_bytes(self):
+        self.write_ncd(b'\x11\x22\x33', version=(12, 34, 57))
+        with self.assertRaisesRegex(coding_backup.CodingError, 'CAFD identifier or version differs'):
+            coding_backup.inspect_ncd(self.path, self.backup)
+        self.write_ncd(b'changed')
+        with self.assertRaisesRegex(coding_backup.CodingError, 'coding bytes differ'):
+            coding_backup.inspect_ncd(self.path, self.backup)
+        self.write_ncd(b'\x11\x22\x33')
+        self.backup['coding']['version'] = '012.034.057'
+        with self.assertRaisesRegex(coding_backup.CodingError, 'associates its coding bytes with a different CAFD'):
+            coding_backup.inspect_ncd(self.path, self.backup)
+
+    def test_standalone_reports_missing_record_count(self):
+        self.write_ncd(b'\x11\x22\x33', counted=False)
+        report = coding_backup.inspect_ncd(self.path)
+        self.assertIn('no declared record count', report)
+        self.assertIn('select the backup manifest', report)
+
+    def test_native_preflight_needs_the_original_cafd_and_complete_export(self):
+        self.backup.update(ncd_protocol='confirmed', ncd_captured=True, taken='20261201T120000Z')
+        self.backup['cafd'].append({'version': '000000AC', 'trip': '012.034.056'})
+        path = coding_backup.write(self.backup, os.path.dirname(self.path), log=quiet)[:-4] + '.json'
+        ncd = coding_backup.ncd_files(path)[0]
+        self.assertEqual(coding_backup.check_flash_backup(path, VIN), 'confirmed')
+        for cafd, truncate in [('000000AC', False), ('000000AB', True)]:
+            text = coding_backup.srec.write_ncd(cafd, (12, 34, 56), {0x3000: b'\x11\x22\x33'})
+            with open(ncd, 'w', encoding='ascii') as f:
+                f.write('\n'.join(text.splitlines()[:-1]) if truncate else text)
+            with self.assertRaisesRegex(coding_backup.CodingError, 'No intact'):
+                coding_backup.check_flash_backup(path, VIN)
+
+    def test_duplicate_json_fields_and_equivalent_block_ids_are_rejected(self):
+        with open(self.manifest, 'w', encoding='utf-8') as f:
+            f.write('{"schema":3,"coding":null,"coding":{}}')
+        with self.assertRaisesRegex(coding_backup.CodingError, 'duplicate JSON'):
+            coding_backup.load_backup(self.manifest)
+        self.write_ncd(b'\x11\x22\x33')
+        self.backup['coding']['dids']['3000'] = '112233'
+        with self.assertRaisesRegex(coding_backup.CodingError, 'Duplicate coding block'):
+            coding_backup.inspect_ncd(self.path, self.backup)
+
+    def test_invalid_coding_data_fails_before_vehicle_access(self):
+        for bad in ('', '1', 'xx', 123, None):
+            self.backup['coding']['dids']['0x3000'] = bad
+            with self.assertRaisesRegex(coding_backup.CodingError, 'Invalid coding data'):
+                coding_backup.verify(self.backup, gateway='127.0.0.1', log=quiet)
+        self.backup['coding'].update(dids={'0x3000': '112233'}, version='012.034.056.000')
+        with self.assertRaisesRegex(coding_backup.CodingError, 'invalid CAFD version'):
+            coding_backup.restore(self.backup, gateway='127.0.0.1', log=quiet, dry_run=True)
 
 
 if __name__ == '__main__':

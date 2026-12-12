@@ -33,53 +33,20 @@ a bench signature, so it never codes a real car.** `python3 installer/mgu_coding
 plainly — *"local BENCH key (test only - a real car rejects its signatures)"* — so you can't mistake it for
 the real thing.
 
-When you secure the real credential, replace the key file and the real branch in `sign_with_credential()`
-(where `bench_key` isn't used); nothing else changes.
+## Bundled signer and production readiness
 
-## Personal / beta build (recommended — zero config, nothing secret in the zip)
+The installer already connects the authorization step to the NCD write and ships `installer/signer/mgu-sign`.
+The bundled signer implements bench signing. Production use requires a supported signing implementation and
+an authorized credential. The app discovers the bundled signer when it finds a local credential file, and the
+head unit validates authorization at write time. CAFD recovery is checked separately after writing.
 
-`installer/signer/mgu-sign` **ships in the package**, but your credential does **not**. mgu-sign loads it
-at run time from an **on-machine key file**, and the installer auto-uses mgu-sign whenever that file is
-present — so the *same shipped zip* signs on **your** machine and has **no signer** on a client's.
+**One-click safety check.** The installer excludes the bundled example paths from automatic restore, even
+when a local key file exists. Standalone bench tests remain available. If automatic restore is selected and
+no compatible configuration is available, One-click saves the backup and stops before flashing.
 
-1. Put your credential in the key file (git-ignored, never packaged):
-
-   ```sh
-   mkdir -p ~/.bimmhacks
-   # write your key material to ~/.bimmhacks/mgu-sign-key.json
-   # (or set BIMMHACKS_MGU_SIGN_KEY to wherever you keep it)
-   ```
-
-2. Implement `sign_with_credential(seed, cred)` in `installer/signer/mgu-sign` — produce the `27 02`
-   response from the seed using `cred` (the loaded key). Return the **full 132-byte payload**:
-   `00 00 00 20` + 128 signature bytes. Do **not** hardcode the credential here; keep it in the key file.
-
-3. Check it:
-
-   ```sh
-   python3 installer/mgu_coding_signer.py              # "Coding signer configured: local (…/mgu-sign-key.json)"
-   installer/signer/mgu-sign 2736b0c6c11a554f           # prints the 132-byte payload as hex
-   ```
-
-That's it — **Restore** and **One-click** now write the coding back with no Autel, on your machine only.
-A client who gets the same package has no key file, so the signer is simply absent and they fall back to
-Autel / E-Sys. **Why not bake the key into the zip?** A beta zip gets forwarded, and anyone who runs the
-client can extract an embedded secret — so an embedded credential = free signing for everyone. Keeping it
-in the on-machine key file is the only way "personal only" actually holds.
-
-## Alternative: explicit config (local command or your signing service)
-
-Instead of the on-machine key file you can point `installer/mgu-coding-signer.json` (git-ignored, not
-packaged) at a `command` signer, or at your team's **http** signing service so the credential never leaves
-your server:
-
-```sh
-cp installer/mgu-coding-signer.sample.json installer/mgu-coding-signer.json
-# command: absolute path to installer/signer/mgu-sign, or http: your signing service URL + auth
-```
-
-Without any signer, the write stops safely at SecurityAccess (nothing is written) and you restore the
-saved `.ncd` with Autel / E-Sys / BimmerUtility.
+For existing integrations, the installer reads `installer/mgu-coding-signer.json` locally.
+The configuration and credentials stay out of the client package. An offline check can detect a
+missing executable or a bundled example. Only the vehicle can confirm authorization.
 
 ## The contract
 
@@ -101,47 +68,13 @@ is written), but it lets the fake-car tests exercise the whole pipeline. It cont
 your credential in the key file (`~/.bimmhacks/mgu-sign-key.json` or `$BIMMHACKS_MGU_SIGN_KEY`); never
 commit or package it.
 
-## First on-car restore with the real credential — the checklist
+## What counts as a verified restore
 
-The bench key and the fake car prove the plumbing, but the first time you point the **real** credential at a
-**real** head unit is the moment the "no Autel" claim gets tested. Do it on **your own bench car**, on a
-charger, before you ever run it for a client. The goal is to watch the two things the fake car can't prove:
-that the car **accepts the `27 02` signature**, and that the **CAFD identifier comes back** (a flash wipes it
-to `FFFFFFFF`, and only a successful finalise re-registers it).
+Keep the original backup and its manifest. A successful signer call alone cannot establish recovery.
+The installer compares every saved coding block and every expected CAFD identifier and version.
+If coding matched before reset, verify again after restart. One-click runs this check automatically
+when the Store step is selected. Otherwise select the original backup and run **Verify coding**.
 
-Wire the credential first: put it in the key file, swap the one `# <-- SWAP` line in
-`sign_with_credential()` to your real signing call, then confirm the plumbing is live off-car:
-
-```sh
-python3 installer/mgu_coding_signer.py              # must say "local signer" (NOT "local BENCH key")
-installer/signer/mgu-sign 2736b0c6c11a554f          # prints a 132-byte payload, exit 0
-```
-
-Then, on the bench car (wired ENET, ignition on, battery charger on):
-
-1. **Connect & identify.** Run the installer, set the VIN / IP, and **Identify car (read-only)** — the chip
-   turns green. This is plain `0x22`; no credential needed.
-2. **Back up the coding FIRST.** Take a coding backup and confirm it captured a real `.ncd`
-   (the backup row shows **full**, not just *info*). Keep this backup — it is your fallback.
-   Read back the current CAFD now (`installer/coding_backup.py` records it) so you have the *before* value.
-3. **Flash / root** the unit as usual. After the flash the CAFD reads `FFFFFFFF` — expected; the coding is
-   wiped. **Do not install the Store yet.**
-4. **Restore the coding with the signer.** Run **Restore** (or let One-click do it). Watch the activity log:
-   - the SecurityAccess exchange (`27 01` → `27 02`) must be **accepted** — a `7F 27 35` (invalidKey) means
-     the signature was rejected: the credential or the swap is wrong, stop and fix it, nothing was written;
-   - the `0x2E` coding writes complete, then the finalise (`31 01 0F01`) runs;
-   - the installer **re-reads the SVK** and reports `cafd_restored`. **This must read true** (and the CAFD
-     must no longer be `FFFFFFFF`) — that is the whole point: the values *and* the identifier are back.
-     If `cafd_restored` is **false** (CLI exit `3`), the values went in but the identifier did not
-     re-register: fall back to coding HU_MGU **by FA (VO)** in E-Sys / BimmerCode this once, and capture the
-     protocol trace so the finalise step can be corrected.
-5. **Full power-cycle.** Shut the car fully down (not just screen-off), let it sleep, wake it. Re-identify and
-   confirm the coding reads back correctly and the CAFD is stable across the cycle.
-6. **Only now install the App Store.** The on-car coding check is the backstop: if the coding isn't truly
-   restored, the Store / renderer install is held — that gate should pass cleanly on a good restore.
-7. **Compare.** The restored CAFD/coding should match your step-2 *before* values. Keep the backup until the
-   car has driven and the coding has proven stable.
-
-If any step fails, you have lost nothing: the saved `.ncd` from step 2 restores with Autel / E-Sys the way
-you did before. Once this passes on your bench car, the same shipped package does it with **no Autel** on
-your machine — and still has no signer at all on a client's.
+A missing CAFD, different version, unreadable block, or changed value leaves recovery unconfirmed.
+If the CAFD is missing, arrange supported service recovery before relying on the saved coding values.
+A vehicle-order reset may leave out custom settings. See the [client guide](../../CLIENT-GUIDE.md).
