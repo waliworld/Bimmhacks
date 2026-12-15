@@ -26,14 +26,18 @@ jobs:
           python -m pip install cryptography
           python installer/tests/test_coding_backup.py
           python installer/tests/test_coding_restore.py
+          python installer/tests/test_coding_signer.py
+          python installer/tests/test_coding_external.py
+          python installer/tests/test_bench_sign.py
           python tools/idrive7-8-ssh-root/tests/test_preflight.py
           python installer/tests/test_guards.py
           python installer/tests/test_root_enable.py
           python installer/tests/test_pid_capture.py
+          python installer/tests/test_one_click.py
+          python installer/tests/test_mgu_check.py
           python installer/tests/test_pocket.py
           python installer/tests/test_store_source.py
           python installer/tests/test_restart.py
-          python installer/tests/test_bridge.py
           python installer/tests/test_base.py
           python installer/tests/test_noninteractive.py
       - name: "Store source-adding against the real mgu-updater (pinned commit)"
