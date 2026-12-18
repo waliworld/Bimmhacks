@@ -352,6 +352,13 @@ class CommandLine(unittest.TestCase):
             bi.main(['full-setup', '--vin', VIN, '--no-flash', '--no-store'])
         self.assertEqual(result.exception.code, 3)
 
+    def test_dry_run_preserves_missing_cafd_status(self):
+        with patch.object(bi, '_run_coding', return_value=(3, [])), \
+                patch('builtins.print') as output, self.assertRaises(SystemExit) as result:
+            bi.main(['restore-coding', '--dry-run', '--backup', __file__])
+        self.assertEqual(result.exception.code, 3)
+        self.assertIn('no assigned CAFD', str(output.call_args_list))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

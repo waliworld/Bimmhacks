@@ -318,7 +318,7 @@ class Pocket(object):
                 code = bi.do_restore_coding(log, bk, ip=mgu_ip, gateway=gateway, arch=arch,
                                             dry_run=dry, confirm=not dry)
                 if code == 3:
-                    raise bi.InstallerError('CAFD recovery could not be confirmed. See the activity log.')
+                    raise bi.InstallerError(bi.incomplete_restore_message(dry))
                 if dry:
                     return 'Dry run finished. See the activity log for the planned changes.'
             return self.start(action, fn)

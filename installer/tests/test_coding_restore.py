@@ -137,6 +137,7 @@ class CodingEngine(unittest.TestCase):
             n = len(car.requests)
             r = cb.restore(bk, gateway='127.0.0.1', log=quiet, dry_run=True)   # no key, no confirm needed
             self.assertEqual(r['written'], self.ALL_DIDS)
+            self.assertTrue(r['cafd_matched_before'])
             self.assertNotIn('verified', r)
             self.assertEqual(car.coding_store, before)
             self.assertNotIn(0x2E, {p[0] for _, p in car.requests[n:]}, 'a dry run sent no write')
@@ -352,6 +353,24 @@ class CodingCli(unittest.TestCase):
             r = self.run_cli('restore', '--backup', path, '--gateway', '127.0.0.1', '--dry-run')
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('nothing was written', r.stdout)
+            self.assertIn('all expected CAFD versions match', r.stdout)
+
+    def test_dry_run_flags_unassigned_cafd_even_when_vin_matches(self):
+        with FakeCar(vin=VIN) as car:
+            backup = self.run_cli('backup', '--out', self.out, '--gateway', '127.0.0.1', '--vin', VIN)
+            self.assertEqual(backup.returncode, 0, backup.stdout + backup.stderr)
+            for records in ([(5, 0xFFFFFFFF, 255, 255, 255)], []):
+                with self.subTest(records=records):
+                    car.svk = [r for r in DEFAULT_SVK if r[0] != 5] + records
+                    before = len(car.requests)
+                    result = self.run_cli('restore', '--backup', self._backup_path(),
+                                          '--gateway', '127.0.0.1', '--dry-run')
+                    self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                    self.assertIn('CAFD_000000AB_012_034_056', result.stdout)
+                    self.assertIn('Dry run incomplete', result.stdout)
+                    self.assertNotIn('Backup matches this car', result.stdout)
+                    self.assertNotIn('would write', result.stdout)
+                    self.assertTrue({p[0] for _, p in car.requests[before:]} <= {0x22})
 
 
 if __name__ == '__main__':

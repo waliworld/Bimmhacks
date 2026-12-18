@@ -148,7 +148,9 @@ Upstream recommends **E-Sys or ISTA** for service recovery and reports cases whe
 succeed while leaving some functions improperly coded.
 
 - **Verify coding** — read-only. Compares each coding DID and every expected CAFD identifier and version to the backup.
-- **Dry run** — shows what a restore *would* write, DID by DID. Writes nothing, needs no signer.
+- **Dry run** compares the VIN and expected CAFD versions before previewing the saved coding blocks.
+  If the CAFD is missing or wiped, the preview stops and lists the required versions. The command line
+  returns exit code 3 in this case. A dry run writes nothing and does not test vehicle authorization.
 - **Restore coding (needs signer)** — runs the verified write sequence back to the car. It checks the **VIN**
   and refuses a different unit. A wiped/default CAFD (`FFFFFFFF`) can be present before restore. The installer
   reports whether the coding matches on read-back and whether the expected **CAFD** identifiers are present

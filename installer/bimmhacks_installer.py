@@ -757,6 +757,13 @@ def do_backup_coding_external(log, backup_json, vin=None, ip=None, gateway='auto
     return ncd_out
 
 
+def incomplete_restore_message(dry_run):
+    if dry_run:
+        return ('Dry run incomplete. The VIN matches, but the head unit reports no assigned CAFD. '
+                'See the activity log for the required version. Nothing was written.')
+    return 'CAFD recovery could not be confirmed. Verify the coding and CAFD before installing the Store.'
+
+
 def do_restore_coding(log, backup_json, ip=None, gateway='auto', arch='id7', dry_run=False, confirm=False):
     """Write the saved coding back over the verified protocol. A dry run lists what would be written and
     needs nothing special; a real write needs a coding signer (SecurityAccess is a signature over the seed;
@@ -774,7 +781,7 @@ def do_restore_coding(log, backup_json, ip=None, gateway='auto', arch='id7', dry
         detail = next((line[7:] for line in reversed(lines) if line.startswith('ERROR: ')), None)
         raise InstallerError(detail or 'Coding restore was refused. See the activity log for details.')
     if code == 3:
-        log('CAFD recovery could not be confirmed. Verify the coding and CAFD before installing the Store.')
+        log(incomplete_restore_message(dry_run))
         return 3
     if code:
         raise InstallerError('The coding restore did not complete cleanly (see the log above). Finish it with '
@@ -1987,9 +1994,8 @@ def run_gui():
                 return
             detail = restore_confirmation()
             if not messagebox.askyesno('Restore coding',
-                                       'Write the coding from %s (taken %s) back to the car?\n\n%s\n\nIt checks the '
-                                       'VIN and refuses a different unit; a wiped/default CAFD (the state after a '
-                                       'flash) is expected and allowed. Continue?'
+                                       'Write the coding from %s (taken %s) back to the car?\n\n%s\n\n'
+                                       'A matching VIN alone cannot confirm recovery of a missing CAFD. Continue?'
                                        % (b['vin'], b['taken'], detail)):
                 return
         path = b['path']
@@ -2000,7 +2006,7 @@ def run_gui():
                     raise InstallerError('Coding verification did not pass. See the activity log for details.')
             else:
                 if do_restore_coding(log, path, arch=arch or 'id7', dry_run=(mode == 'dry'), confirm=(mode == 'restore')) == 3:
-                    raise InstallerError('CAFD recovery could not be confirmed. See the activity log.')
+                    raise InstallerError(incomplete_restore_message(mode == 'dry'))
         start(w, {'verify': 'Coding values and CAFD versions match the backup.',
                   'dry': 'Dry run done - nothing was written. See the activity log.',
                   'restore': 'Coding matched before reset. Run Verify coding after the head unit restarts.'}[mode])
@@ -2184,13 +2190,12 @@ def run_gui():
         if not dry:
             detail = restore_confirmation()
             if not messagebox.askyesno('Restore coding',
-                                       'Write the saved coding back to the car?\n\n%s\n\nIt checks the VIN and refuses '
-                                       'a different unit; a wiped/default CAFD (the state after a flash) is expected '
-                                       'and allowed. Continue?' % detail):
+                                       'Write the saved coding back to the car?\n\n%s\n\n'
+                                       'A matching VIN alone cannot confirm recovery of a missing CAFD. Continue?' % detail):
                 return
         def w():
             if do_restore_coding(log, bk, arch=arch, dry_run=dry, confirm=not dry) == 3:
-                raise InstallerError('CAFD recovery could not be confirmed. See the activity log.')
+                raise InstallerError(incomplete_restore_message(dry))
         start(w, 'Coding dry-run done - see the activity log.' if dry else
               'Coding matched before reset. Run Verify coding after the head unit restarts.')
 
