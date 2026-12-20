@@ -56,6 +56,23 @@ class SessionTests(unittest.TestCase):
         with self.assertRaises(Rejected):
             self.desk.claim(object(), self.code)
 
+    def test_readiness_is_customer_only_once_per_approved_session(self):
+        self.desk.claim(self.tech, self.code)
+        ready = {'action': 'ready'}
+        with self.assertRaises(Rejected):
+            self.desk.handle(self.client, ready)
+        self.desk.handle(self.client, ANSWER)
+        for peer, data in [(self.tech, ready), (object(), ready), (self.client, dict(ready, message='text'))]:
+            with self.assertRaises(Rejected):
+                self.desk.handle(peer, data)
+        self.assertEqual(self.desk.handle(self.client, ready), (self.tech, {'event': 'ready'}))
+        with self.assertRaises(Rejected):
+            self.desk.handle(self.client, ready)
+        self.desk.remove(self.client)
+        self.desk.claim(self.tech, self.desk.invite(self.client))
+        self.desk.handle(self.client, ANSWER)
+        self.assertEqual(self.desk.handle(self.client, ready), (self.tech, {'event': 'ready'}))
+
     def test_invite_timeout_and_request_timeout_are_enforced_on_use(self):
         with patch('portal.time.monotonic', return_value=time.monotonic() + 301):
             with self.assertRaises(Rejected):
@@ -155,7 +172,7 @@ class PortalTests(unittest.IsolatedAsyncioTestCase):
         for headers in ({'Host': 'support.example.org'}, dict(self.headers, Origin='https://another.example'),
                         dict(self.headers, Host='another.example')):
             self.assertEqual((await self.client.get('/session', headers=headers)).status, 403)
-        for route in ('/', '/technician', '/enroll'):
+        for route in ('/', '/technician', '/enroll', '/windows', '/windows.css', '/windows.js'):
             response = await self.client.get(route, headers=self.headers)
             self.assertEqual(response.status, 200)
             self.assertIn("frame-ancestors 'none'", response.headers['Content-Security-Policy'])
@@ -200,6 +217,24 @@ class PortalTests(unittest.IsolatedAsyncioTestCase):
 @unittest.skipUnless((Path(__file__).resolve().parents[1] / 'installer/bimmhacks_installer.py').is_file(),
                      'The desktop launcher is separate from the standalone portal')
 class LauncherTests(unittest.TestCase):
+    def test_windows_setup_opens_local_or_hosted_guide(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'installer'))
+        self.addCleanup(sys.path.pop, 0)
+        from bimmhacks_installer import assistance_url
+        from make_client_package import PC_TOP_FILES, POCKET_TOP_FILES
+        local = Path(__file__).resolve().parent / 'web/index.html'
+        self.assertEqual(assistance_url('', '/windows'), local.as_uri())
+        self.assertEqual(assistance_url(ORIGIN, '/windows'), ORIGIN + '/windows')
+        self.assertEqual(assistance_url(ORIGIN + '/windows/', '/windows'), ORIGIN + '/windows')
+        self.assertEqual(assistance_url(ORIGIN + '/windows', '/technician'), ORIGIN + '/technician')
+        with self.assertRaises(ValueError):
+            assistance_url('http://example.org/windows', '/windows')
+        with self.assertRaises(ValueError):
+            assistance_url('', '/')
+        for name in ('index.html', 'portal.css', 'portal.js', 'windows.css', 'windows.js'):
+            self.assertIn('assistance/web/' + name, PC_TOP_FILES)
+            self.assertNotIn('assistance/web/' + name, POCKET_TOP_FILES)
+
     def test_bare_portal_address_only(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'installer'))
         self.addCleanup(sys.path.pop, 0)

@@ -1,13 +1,16 @@
 'use strict';
 
 const $ = id => document.getElementById(id);
-const tech = location.pathname === '/technician';
-const enroll = location.pathname === '/enroll';
+// A standalone HTML file can be opened locally or served from a static website.
+const local = location.protocol === 'file:' || location.pathname.endsWith('.html');
+const tech = !local && location.pathname === '/technician';
+const enroll = !local && location.pathname === '/enroll';
 const customer = !tech && !enroll;
 const fields = {cable: 'Cable connected', detection: 'Car detected in app', backup: 'Backup visible'};
 const choices = {unknown: 'Not sure', yes: 'Yes', no: 'No'};
 let socket, phase, timer;
 
+const guide = customer && windowsGuide(local, () => send({action: 'ready'}), () => $('cancel').click());
 $('role').textContent = tech ? 'Technician portal' : enroll ? 'Device enrollment' : 'Customer portal';
 const heading = tech ? 'Request a session' : enroll ? 'Enroll this laptop' : 'Get help from your technician';
 const intro = tech ? 'Use your enrolled laptop. The customer decides whether to share their checklist.'
@@ -45,6 +48,10 @@ function render(state, badge, title, description, primary, cancel, seconds) {
   $('description').textContent = description;
   $('feedback').textContent = '';
   $('sent').textContent = '';
+  $('checkIn').hidden = true;
+  $('checkIn').textContent = '';
+  $('shareLink').hidden = !(tech && state === 'ready');
+  $('linkStatus').textContent = '';
   $('send').disabled = false;
   $('note').hidden = true;
   $('note').textContent = '';
@@ -99,8 +106,9 @@ function end(reason) {
   if (previous) previous.close();
   $('checks').replaceChildren();
   $('number').value = '';
-  $('hint').textContent = 'Nothing is being shared. Closing this page leaves no saved session.';
-  render('end', 'Disconnected', 'Session closed', reason, enroll ? 'Open technician portal' : 'Start over');
+  if (guide) guide.setSession(false);
+  $('hint').textContent = 'If you used RemoteUtility or Radmin VPN, check those apps separately. Closing the portal only stops portal sharing.';
+  render('end', 'Disconnected', 'Portal session closed', reason, enroll ? 'Open technician portal' : 'Start over');
 }
 
 function send(message) {
@@ -136,12 +144,20 @@ async function receive(ws, data) {
       $('cancel').focus();
       break;
     case 'accepted':
-      render('active', 'Connected', tech ? 'Customer approved' : 'You’re sharing your checklist',
+      render('active', 'Portal connected', tech ? 'Customer approved' : 'You’re sharing your checklist',
         tech ? 'The customer shared the answers shown here. You can send a suggestion or end the session.' :
-          'The technician can see your three answers and send suggestions. You can end this session at any time.', null, 'End session', data.seconds);
+          'Your technician can see your three answers. Use Windows setup to send a readiness update.', null, 'End portal session', data.seconds);
+      if (guide) guide.setSession(true);
       if (tech) checklist(data.checks);
       else for (const key of Object.keys(fields)) $(key).disabled = true;
       $('hint').textContent = 'Answers shared at approval. No live vehicle data is available.';
+      break;
+    case 'ready':
+      $('checkIn').hidden = false;
+      $('checkIn').textContent = 'The customer reports both Windows apps are ready.';
+      break;
+    case 'readySent':
+      guide.acknowledge();
       break;
     case 'note':
       $('note').hidden = false;
@@ -158,6 +174,7 @@ async function receive(ws, data) {
 
 $('form').onsubmit = event => {
   event.preventDefault();
+  if (local) return;
   if (phase === 'end') {
     if (enroll) location.assign('/technician');
     else ready();
@@ -208,5 +225,25 @@ $('copy').onclick = async () => {
     $('feedback').textContent = 'Select the number to copy it manually.';
   }
 };
-window.addEventListener('pagehide', () => { if (socket) end('Session closed.'); });
-ready();
+const clientURL = location.origin + '/windows';
+if (tech && location.hostname === 'localhost') {
+  $('clientLink').textContent = 'Preview client setup';
+  $('clientLink').onclick = () => window.open(clientURL, '_blank', 'noopener,noreferrer');
+} else if (tech) {
+  $('clientLink').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(clientURL);
+      $('linkStatus').textContent = 'Client setup link copied.';
+    } catch {
+      $('linkStatus').textContent = clientURL;
+    }
+  };
+}
+window.addEventListener('pagehide', () => { if (socket) end('Portal session closed.'); });
+if (local) {
+  $('role').textContent = 'Windows 10 and 11';
+  $('heading').textContent = 'Get ready for remote assistance';
+  $('intro').textContent = 'Prepare your laptop for an appointment with your technician.';
+} else {
+  ready();
+}

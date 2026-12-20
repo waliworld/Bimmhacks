@@ -21,15 +21,21 @@ what every button did.
 
 ## Remote Assistance
 
-This optional tab works independently of the car. Open **Customer portal** using the HTTPS address
-your technician gave you. You can also open the address in a browser without installing Bimmhacks.
-Select your three answers about the cable, car detection and backup. **Create number** gives you a
-private number for five minutes. Share it directly with your technician.
+Open the setup link from your technician, or go to **Remote Assistance → Windows setup**. Enter the
+portal address first if you have one. Leaving it blank opens the guide on your laptop. You can also
+open `assistance/web/index.html` directly from the extracted PC package.
 
-Review the request in your browser. **Deny** closes it without sharing your answers. **Accept and share**
-sends only those three answers. The technician can suggest a next step. They cannot see your screen,
-files or VIN, run commands, or control your car. Select **End session** in the browser or close the
-browser tab to disconnect. Closing the desktop installer alone leaves the browser open.
+1. **Apps** links to the publishers of Radmin VPN and RemoteUtility. If you have both, choose **Prepare**.
+2. **Prepare** covers the laptop, internet connection and vehicle power. Keep your original backup.
+3. **Session** lets you check in. On the portal, choose your checklist answers and select **Create number**.
+   Share the nine digits privately with your technician. The number expires in five minutes.
+   **Deny** closes the request. **Accept and share** sends the three answers. Then select
+   **Tell technician I’m ready** to send an update. The local guide offers a message you can copy instead.
+4. **Finish** helps you close RemoteUtility and leave the session network in Radmin VPN after the work ends.
+   Confirm both steps yourself. You can end the portal session at any time.
+
+The portal controls checklist sharing. Radmin VPN and RemoteUtility manage their own access separately.
+Closing Bimmhacks or letting the portal time out leaves those apps running.
 
 ## Before you start
 

@@ -1587,6 +1587,23 @@ def assistance_origin(value):
     return origin
 
 
+def assistance_url(address, page):
+    """The Windows guide also works locally, before a support site has been configured."""
+    address = address.strip()
+    if not address:
+        if page != '/windows':
+            raise ValueError('Enter the portal address from your technician, or choose Windows setup for the local guide.')
+        from pathlib import Path
+        guide = Path(REPO) / 'assistance' / 'web' / 'index.html'
+        if not guide.is_file():
+            raise ValueError('The Windows guide is missing. Extract the full PC package or enter your portal address.')
+        return guide.as_uri()
+    address = address.rstrip('/')
+    if address.endswith('/windows'):
+        address = address[:-len('/windows')]
+    return assistance_origin(address) + page
+
+
 def run_gui():
     import tkinter as tk
     from tkinter import ttk, filedialog, messagebox
@@ -2373,14 +2390,12 @@ def run_gui():
     button(cb, 'ssh-root tool', lambda: _open_url('https://github.com/cauliflowermossgrape/idrive7-8-ssh-root'))
     button(cb, 'mgu-store', lambda: _open_url('https://github.com/robertnisipeanu/mgu-store'))
 
-    # Independent, opt-in support site. Only the portal address leaves this window.
+    # Both the local guide and the hosted version open without any car or account details.
     support = section('Remote Assistance')
     panel = card(support, pady=(10, 10))
-    title(panel, 'Remote Assistance')
-    para(panel, 'Open a private support session in your browser. Share the nine-digit number with your '
-                'technician and approve or deny their request. You can end the session at any time.')
-    para(panel, 'Only the three checklist answers you approve are shared. The portal cannot access '
-                'your vehicle, files, screen or installer activity.', muted=False)
+    title(panel, 'Windows session setup')
+    para(panel, 'Get Radmin VPN and RemoteUtility from their publishers, prepare for your appointment '
+                'and review how to end access. Windows setup also works without a portal address.')
     source = os.environ.get('BIMMHACKS_ASSISTANCE_URL', '').strip()
     if not source:
         try:
@@ -2392,19 +2407,28 @@ def run_gui():
     address_row = row(panel, pady=(14, 4))
     ttk.Label(address_row, text='Portal address').pack(side='left', padx=(4, 10))
     ttk.Entry(address_row, textvariable=address_var, width=42).pack(side='left', fill='x', expand=True, padx=4)
-    para(panel, 'Use only the HTTPS address you received directly from your technician.')
+    para(panel, 'If your technician sent you an HTTPS address, enter it to include the support portal.')
 
     def open_support(path):
         try:
-            origin = assistance_origin(address_var.get())
+            url = assistance_url(address_var.get(), path)
         except ValueError as error:
             messagebox.showerror('Remote Assistance', str(error))
             return
-        _open_url(origin + path)
+        if _open_url(url) is False:
+            messagebox.showerror('Remote Assistance', 'Open this address in your browser:\n\n' + url)
 
     launch = row(panel)
-    button(launch, 'Customer portal', lambda: open_support('/'), style='Accent.TButton')
+    button(launch, 'Windows setup', lambda: open_support('/windows'), style='Accent.TButton')
+    button(launch, 'Customer portal', lambda: open_support('/'))
     button(launch, 'Technician portal', lambda: open_support('/technician'))
+    session_info = card(support)
+    title(session_info, 'Customer approval')
+    para(session_info, 'Share your nine-digit portal number privately. You can approve or deny the checklist '
+                       'request. Any vehicle access is managed separately in the Windows apps.')
+    para(session_info, 'To finish, close RemoteUtility and leave the session network in Radmin VPN. '
+                       'Ending the portal session only stops portal sharing.', muted=False)
+    kicker(session_info, '')
 
     # ---- activity ---------------------------------------------------------------------------------
     progress = ttk.Progressbar(body, mode='indeterminate')
@@ -2471,9 +2495,9 @@ def run_gui():
 def _open_url(url):
     try:
         import webbrowser
-        webbrowser.open(url)
+        return webbrowser.open(url)
     except Exception:
-        pass
+        return False
 
 
 def _open_path(path):

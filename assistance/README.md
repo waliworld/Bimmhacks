@@ -1,8 +1,14 @@
 # Bimmhacks Remote Assistance
 
-A customer and one technician can review a three-question checklist together. The portal is a
-standalone website. It works without the desktop installer and without a car. There is no file
-transfer, remote desktop, ENET connection, command execution or vehicle control.
+The Windows guide opens from **Remote Assistance → Windows setup** in the desktop app or directly
+from `web/index.html`. The local guide includes publisher links, preparation and disconnect steps,
+and a readiness message the customer can copy. A hosted portal adds customer approval and live
+check-in with one enrolled technician.
+
+The customer controls the separate Windows apps. The Bimmhacks portal can neither grant nor
+revoke access in those apps. Its one-session limit and timer apply only to portal sharing.
+The publishers provide [Radmin VPN](https://www.radmin-vpn.com/) and
+[RemoteUtility](https://www.bimmerutility.com/remoteutility) directly.
 
 ## Try it locally
 
@@ -25,13 +31,14 @@ or run the browser test with its isolated virtual authenticator.
 1. On the technician laptop open **http://localhost:8765/enroll**. Enter the private setup code
    from the server terminal within ten minutes. Keep this code private. It is never the customer's
    nine-digit number. Enroll once. Leave the server running.
-2. Open **http://localhost:8765/** in a second browser window as the customer. Choose your answers,
+2. Open **http://localhost:8765/windows** in a second browser window as the customer. Choose your answers,
    then select **Create number**. No answers have left the customer page yet.
 3. In **http://localhost:8765/technician**, enter the number and select **Request approval**.
    Verify your identity on the enrolled laptop.
 4. Select **Deny** on the customer page. Both pages should disconnect. Repeat with a new number and
    select **Accept and share**. Check that the three answers appear and try sending one suggestion.
-5. Select **End session** on either page. Stop the server with Ctrl+C. For subsequent runs leave off
+5. In **Session**, select **Tell technician I’m ready** and check the technician page for the update.
+   Select **End portal session** on either page. Stop the server with Ctrl+C. For subsequent runs leave off
    `--enroll`. A local test credential belongs to localhost. Use a separate server profile and
    credential for a public deployment.
 
@@ -58,8 +65,10 @@ the initial enrollment secret. Protect both. After setup the public registration
 replace the pinned credential. If the laptop is lost, stop the service, archive the old pin
 outside its state directory, and enroll a new credential using a new one-time code.
 
-Customers can open the site directly, or choose **Remote Assistance** in the Bimmhacks desktop
-app and enter the HTTPS origin. Technicians choose **Technician portal** in the same tab.
+Open **Technician portal** and use **Copy client setup link** to share the HTTPS `/windows` page.
+Local testing offers a preview instead. The link contains no session number or credential.
+Customers can open it directly or paste it into **Remote Assistance** and choose **Windows setup**.
+The existing customer page at `/` also has a **Windows setup** button.
 For a prefilled address set `BIMMHACKS_ASSISTANCE_URL` or put just the public origin on one line
 in `installer/assistance-url.txt` before distributing the desktop app. The environment setting
 takes precedence. Never put a code, credential or personal data in either place.
@@ -73,9 +82,11 @@ takes precedence. Never put a code, credential or personal data in either place.
   credential and checks the single-device and backup flags. This relies on the platform provider.
   It is not hardware attestation of a particular laptop serial number.
 - Approval sends a snapshot of the customer's choices for cable connected, car detected in the
-  app and backup visible. The technician can return only preset suggestions. No free text is
-  transmitted. The service can see those choices and connection metadata. It does not save
-  session content. Your HTTPS host may log connection metadata.
+  app and backup visible. Each approved customer can also send one readiness update per session.
+  This reports what the customer selected. The site cannot inspect installed programs or verify a
+  vehicle connection. The technician can return only preset suggestions. The service can see these
+  choices and connection metadata. It does not save session content. Your HTTPS host may log
+  connection metadata.
 - Either person can disconnect. The server also ends the session on a detected connection loss
   or after 20 minutes. A network failure may take a heartbeat interval to detect. There is no
   automatic reconnection. Refreshing the browser requires starting over.

@@ -31,6 +31,29 @@ class Portals(unittest.IsolatedAsyncioTestCase):
         await page.goto(self.device.origin + path)
         return page
 
+    async def test_windows_guide(self):
+        page = await self.page('/windows', 390)
+        await expect(page.locator('#setup')).to_be_visible()
+        self.assertEqual(await page.locator('.publisher').evaluate_all('links => links.map(a => a.href)'),
+                         ['https://www.radmin-vpn.com/', 'https://www.bimmerutility.com/remoteutility'])
+        await page.click('#advance')
+        await page.click('#advance')
+        await expect(page.locator('#reportReady')).to_have_text('Go to portal')
+        await page.click('#reportReady')
+        await expect(page.locator('#title')).to_be_focused()
+        await page.click('#advance')
+        await page.check('#utilityClosed')
+        await expect(page.locator('#advance')).to_be_disabled()
+        await page.check('#vpnLeft')
+        await page.click('#advance')
+        await expect(page.locator('#advance')).to_have_text('Start over')
+        await page.click('#advance')
+        await page.get_by_role('button', name='Finish', exact=True).click()
+        await expect(page.locator('#utilityClosed')).not_to_be_checked()
+        await expect(page.locator('#vpnLeft')).not_to_be_checked()
+        self.assertTrue(await page.evaluate('document.body.scrollWidth <= window.innerWidth'))
+        self.assertFalse(self.errors)
+
     async def test_two_browsers(self):
         tech = await self.page('/enroll')
         cdp = await tech.context.new_cdp_session(tech)
@@ -59,6 +82,13 @@ class Portals(unittest.IsolatedAsyncioTestCase):
                 await tech.click('#primary')
                 await client.click('#primary')
         await expect(tech.locator('.answer').last).to_have_text('Backup visibleYes')
+        await client.click('#toggleSetup')
+        await client.get_by_role('button', name='Session', exact=True).click()
+        await client.click('#reportReady')
+        await expect(tech.locator('#checkIn')).to_contain_text('customer reports')
+        await expect(client.locator('#readyFeedback')).to_contain_text('sent')
+        await expect(client.locator('#reportReady')).to_be_disabled()
+        await client.click('#toggleSetup')
         await tech.click('#send')
         await expect(client.locator('#note')).to_contain_text('cable')
         for page in (client, tech):

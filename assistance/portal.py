@@ -13,9 +13,10 @@ from webauthn import options_to_json
 from device import Device, Rejected
 
 WEB = Path(__file__).with_name('web')
+WEB_ASSETS = ('/portal.css', '/portal.js', '/windows.css', '/windows.js')
 WAIT, REVIEW, ACTIVE = 300, 90, 1200
 MAX_VISITORS = 48
-# These are the only facts a customer can share. The technician can select one published note.
+# Customers can also explicitly report readiness after approval, without sending any fields.
 CHECKS = ('cable', 'detection', 'backup')
 NOTES = {
     'cable': 'Please check that both ends of the cable are seated while the car is parked.',
@@ -32,6 +33,7 @@ class Desk:
         self.customer = self.technician = None
         self.deadline = 0
         self.approved = False
+        self.reported_ready = False
 
     def invite(self, visitor):
         if self.customer is not None:
@@ -60,6 +62,9 @@ class Desk:
             self.approved = True
             self.deadline = time.monotonic() + ACTIVE
             return self.technician, dict(event='accepted', seconds=ACTIVE, checks={k: data[k] for k in CHECKS})
+        if self.approved and peer is self.customer and data == {'action': 'ready'} and not self.reported_ready:
+            self.reported_ready = True
+            return self.technician, dict(event='ready')
         if self.approved and peer is self.technician and set(data) == {'action', 'note'} \
                 and data['action'] == 'note' and isinstance(data['note'], str) and data['note'] in NOTES:
             return self.customer, dict(event='note', text=NOTES[data['note']])
@@ -73,6 +78,7 @@ class Desk:
             other = self.customer if peer is self.technician else self.technician
             self.technician = self.customer = None
             self.approved = False
+            self.reported_ready = False
             self.deadline = 0
             return other
 
@@ -143,7 +149,7 @@ def create_app(device):
     app = web.Application(middlewares=[secure], client_max_size=16384)
 
     async def page(request):
-        name = request.path[1:] if request.path in ('/portal.js', '/portal.css') else 'index.html'
+        name = request.path[1:] if request.path in WEB_ASSETS else 'index.html'
         return web.FileResponse(WEB / name)
 
     async def connect(request):
@@ -180,6 +186,8 @@ def create_app(device):
                 await other.send_json(event)
                 if event['event'] == 'accepted':
                     await ws.send_json(dict(event='accepted', seconds=ACTIVE))
+                elif event['event'] == 'ready':
+                    await ws.send_json(dict(event='readySent'))
                 elif event['event'] == 'note':
                     await ws.send_json(dict(event='sent'))
         except Rejected as error:
@@ -222,7 +230,7 @@ def create_app(device):
 
     app.cleanup_ctx.append(lifetime)
     app.on_shutdown.append(stop)
-    for url in ('/', '/technician', '/enroll', '/portal.js', '/portal.css'):
+    for url in ('/', '/windows', '/technician', '/enroll', *WEB_ASSETS):
         app.router.add_get(url, page)
     app.router.add_get('/session', connect)
     return app
