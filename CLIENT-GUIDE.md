@@ -10,7 +10,7 @@ Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
    car's own screen (RideTube, cluster/HUD maps, IterioDev's car-apps, and your own repo).
 
 Apps are **not** built on the PC any more: they come from the on-car Store. The installer window has
-tabs — **One-click → Root access → App Store → Credits.** **One-click**
+tabs for **One-click**, **Root access**, **App Store**, **Credits** and **Remote Assistance**. **One-click**
 does the whole job from one screen (see below); the other tabs are the same steps one button at a time.
 The **Car** panel at the
 top (VIN, head unit, root SSH key, IP address) is shared, and the **Activity** log at the bottom shows
@@ -18,6 +18,18 @@ what every button did.
 
 > Flashing app and installer developed by **Mr. Wali**. Root tool and Store are open source — see the
 > **Credits** tab.
+
+## Remote Assistance
+
+This optional tab works independently of the car. Open **Customer portal** using the HTTPS address
+your technician gave you. You can also open the address in a browser without installing Bimmhacks.
+Select your three answers about the cable, car detection and backup. **Create number** gives you a
+private number for five minutes. Share it directly with your technician.
+
+Review the request in your browser. **Deny** closes it without sharing your answers. **Accept and share**
+sends only those three answers. The technician can suggest a next step. They cannot see your screen,
+files or VIN, run commands, or control your car. Select **End session** in the browser or close the
+browser tab to disconnect. Closing the desktop installer alone leaves the browser open.
 
 ## Before you start
 

@@ -1577,6 +1577,16 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
     return Done('One-click finished.\n\n' + text)
 
 
+def assistance_origin(value):
+    """Accept only a bare HTTPS portal origin, or the local test server."""
+    origin = value.strip().rstrip('/').lower()
+    if origin == 'http://localhost:8765':
+        return origin
+    if not re.fullmatch(r'https://[a-z0-9-]+(?:\.[a-z0-9-]+)+', origin):
+        raise ValueError('Enter the HTTPS address from your technician, without a path or session number.')
+    return origin
+
+
 def run_gui():
     import tkinter as tk
     from tkinter import ttk, filedialog, messagebox
@@ -1762,6 +1772,11 @@ def run_gui():
     pages, tabs = [], []
 
     def show(i):
+        # No VIN, key or vehicle connection is needed for the independent support page.
+        if pages[i] is support:
+            conn.pack_forget()
+        elif not conn.winfo_manager():
+            conn.pack(before=strip, fill='x', padx=22, pady=(16, 10))
         # only the chosen page stays gridded, so the content is exactly as tall as that page and the
         # activity log below gets the rest of the window (a hidden tall page must not reserve the space)
         for k, (lab, line) in enumerate(tabs):
@@ -2357,6 +2372,39 @@ def run_gui():
     button(cb, 'idrive7-apps', lambda: _open_url('https://github.com/cauliflowermossgrape/idrive7-apps'))
     button(cb, 'ssh-root tool', lambda: _open_url('https://github.com/cauliflowermossgrape/idrive7-8-ssh-root'))
     button(cb, 'mgu-store', lambda: _open_url('https://github.com/robertnisipeanu/mgu-store'))
+
+    # Independent, opt-in support site. Only the portal address leaves this window.
+    support = section('Remote Assistance')
+    panel = card(support, pady=(10, 10))
+    title(panel, 'Remote Assistance')
+    para(panel, 'Open a private support session in your browser. Share the nine-digit number with your '
+                'technician and approve or deny their request. You can end the session at any time.')
+    para(panel, 'Only the three checklist answers you approve are shared. The portal cannot access '
+                'your vehicle, files, screen or installer activity.', muted=False)
+    source = os.environ.get('BIMMHACKS_ASSISTANCE_URL', '').strip()
+    if not source:
+        try:
+            with open(os.path.join(HERE, 'assistance-url.txt'), encoding='utf-8') as address:
+                source = address.read(256).strip()
+        except (OSError, UnicodeError):
+            pass
+    address_var = tk.StringVar(value=source)
+    address_row = row(panel, pady=(14, 4))
+    ttk.Label(address_row, text='Portal address').pack(side='left', padx=(4, 10))
+    ttk.Entry(address_row, textvariable=address_var, width=42).pack(side='left', fill='x', expand=True, padx=4)
+    para(panel, 'Use only the HTTPS address you received directly from your technician.')
+
+    def open_support(path):
+        try:
+            origin = assistance_origin(address_var.get())
+        except ValueError as error:
+            messagebox.showerror('Remote Assistance', str(error))
+            return
+        _open_url(origin + path)
+
+    launch = row(panel)
+    button(launch, 'Customer portal', lambda: open_support('/'), style='Accent.TButton')
+    button(launch, 'Technician portal', lambda: open_support('/technician'))
 
     # ---- activity ---------------------------------------------------------------------------------
     progress = ttk.Progressbar(body, mode='indeterminate')

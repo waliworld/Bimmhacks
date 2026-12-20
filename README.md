@@ -30,6 +30,9 @@ from the car's own screen.
   [idrive-apps](https://github.com/robertnisipeanu/idrive-apps) and
   [IterioDev's car-apps](https://github.com/IterioDev/car-apps), built-in Store sources.
 - **Credits** — the people behind every part.
+- **Remote Assistance** opens an independent, self-hosted support portal. One enrolled technician
+  can review a customer's three selected answers after explicit approval, with one session at a time.
+  The portal has no vehicle or desktop access. See the [setup and testing guide](assistance/README.md).
 
 **No laptop? Bimmhacks Pocket** is the phone version, released as its **own** package: a small box (a
 Raspberry Pi) on the ENET cable runs the same engine and serves a lightweight page over its own Wi-Fi —
