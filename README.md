@@ -1,7 +1,7 @@
 # Bimmhacks: root access, coding backup & the on-car App Store (iDrive 7 & 8)
 
 A clean one-window tool for BMW **MGU head units (iDrive 7 & 8)** that a client runs on their own PC.
-It does three things — the three that work reliably on a real car — and bundles the tools for each.
+It brings vehicle setup, coding backups, App Store management and technician assistance into one window.
 **Flashing app and installer developed by Mr. Wali**; the root tool and Store are open source (see the
 Credits tab). Apps are **not** built on the PC: once the on-car Store is installed, every app installs
 from the car's own screen.
@@ -54,13 +54,16 @@ gates. Build and use: [docs/POCKET.md](docs/POCKET.md) (`installer/pocket_server
 <td width="50%"><img src="installer/screenshots/03-app-store.png" alt="App Store"><br><sub><b>App Store.</b> Install the on-car Store and restart the head unit; Diagnose coding / Install anyway; add RideTube or your own repo as a source.</sub></td>
 <td width="50%"><img src="installer/screenshots/04-credits.png" alt="Credits"><br><sub><b>Credits.</b> The people and projects behind every part.</sub></td>
 </tr>
+<tr>
+<td colspan="2"><img src="installer/screenshots/05-remote-assistance.png" alt="Get help from your technician"><br><sub><b>Remote Assistance.</b> Open the Windows guide or share a checklist with your technician. The portal keeps your VIN, files and activity log private.</sub></td>
+</tr>
 </table>
 
-The installer has four tabs. **One-click** does the whole job from one screen; the other tabs are the same steps one at a time:
+The desktop installer has five tabs. On smaller screens, the cards stack and the navigation stays visible while you scroll.
 
 - **One-click.** **Identify car** (read-only) fills the VIN and the head unit from one status read. Tick what
-  to do and **Run all**: it backs up the coding (a real `.ncd`), flashes + enables SSH, **writes the coding
-  back** and installs the App Store — in that order, through the same guarded actions as the single buttons
+  to do and choose **Run all**. The installer attempts a new backup before any selected flash, coding restore
+  or App Store installation. It uses the same checks as the individual actions
   (backup gate, head-unit mismatch refusal, CAFD+VIN match on restore). It stops at the first problem and
   lists what is done and what is left. A flash requires a new, intact `.ncd` for the selected VIN. Automatic
   coding restore needs an authorized signer or compatible coding tool. **The bundled signer is for
@@ -79,10 +82,11 @@ The installer has four tabs. **One-click** does the whole job from one screen; t
 - **App Store.** Install the on-car MGU **App Store** (its renderer and internet uplink, each explained),
   and the installer restarts the head unit for you so the Store comes up. Add **RideTube** (and your own
   repo) to it in one click — from there every app installs on the car, from the Store.
-- **Credits.**
+- **Credits** lists contributors and licenses.
+- **Remote Assistance** opens the Windows setup guide and portal links. Choose **Get help from a technician**
+  on One-click to jump to this tab. See the [client guide](CLIENT-GUIDE.md#remote-assistance) for sharing and disconnecting.
 
-The hero shot was taken on Linux against the test suite's fake car (no real car), so Windows shows the
-same window in Segoe UI with its native dialogs. Regenerate it with `installer/tests/desktop_shots.py`
+The screenshots use simulated data on Linux. Windows uses Segoe UI and native dialogs. Regenerate the desktop screenshots with `installer/tests/desktop_shots.py`
 (needs `python3-tk`, Xvfb and ImageMagick).
 
 ## Backing up the coding

@@ -268,6 +268,8 @@ class Pocket(object):
             with self.lock:
                 self.busy, self.started = None, None
                 self.last = {'action': action, 'ok': ok, 'message': message, 'at': time.time()}
+                if isinstance(message, bi.NeedsAttention):
+                    self.last['warning'] = True
         threading.Thread(target=work, name='pocket-' + action, daemon=True).start()
 
     def set_chip(self, text, kind='neutral'):
@@ -296,7 +298,13 @@ class Pocket(object):
 
         if action == 'backup-coding':
             def fn():
-                bi.do_backup_coding(log, vin=vin or None, ip=mgu_ip, gateway=gateway, arch=arch, out_dir=self.backups)
+                report = bi.do_backup_coding(log, vin=vin or None, ip=mgu_ip, gateway=gateway,
+                                             arch=arch, out_dir=self.backups)
+                status = bi.saved_backup_status(os.path.splitext(report)[0] + '.json', vin)
+                if status != 'full':
+                    msg = 'Snapshot saved (%s). No complete NCD backup was verified. Do not flash.' % status
+                    log(msg)
+                    return bi.NeedsAttention(msg)
             return self.start(action, fn)
 
         if action in ('verify-coding', 'restore-coding'):

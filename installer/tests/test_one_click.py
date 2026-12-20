@@ -215,6 +215,13 @@ class FullSetup(Harness):
         self.assertTrue(any('by FA' in line for line in self.lines))
         self.assertIn('TO DO', str(r))
 
+    def test_snapshot_only_does_not_report_a_completed_backup(self):
+        self.ncd = False
+        result = bi.do_full_setup(self.lines.append, VIN, None, ['backup'])
+        self.assertIsInstance(result, bi.NeedsAttention)
+        self.assertIn('Snapshot only', result)
+        self.assertEqual(self.order(), ['backup'])
+
     def test_flash_stops_when_there_is_no_coding_data_to_restore(self):
         self.ncd = False
         with self.assertRaisesRegex(bi.InstallerError, r'no usable \.ncd'):
@@ -278,9 +285,12 @@ class BackupList(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         for vin, taken, ncd in (('WBA00000000000001', '20261101T000000Z', False),
                                 ('WBS43AY0XRFR92816', '20261126T200000Z', True)):
-            write_json(os.path.join(d, 'coding-backup-%s-%s.json' % (vin, taken)),
-                       {'vin': vin, 'taken': taken, 'ncd_captured': ncd,
-                        'ncd_protocol': 'confirmed' if ncd else None, 'cafd': [{}, {}]})
+            cb.write({'schema': cb.SCHEMA, 'vin': vin, 'taken': taken, 'ncd_captured': ncd,
+                      'ncd_protocol': 'confirmed' if ncd else None,
+                      'cafd': [{'version': '000000AB', 'trip': '001.002.003'},
+                               {'version': '000000AC', 'trip': '001.002.003'}],
+                      'coding': {'cafd': '000000AB', 'version': '001.002.003', 'dids': {'0x3000': 'abcd'}}
+                      if ncd else None}, d, log=lambda _: None)
         write(os.path.join(d, 'coding-backup-broken.json'), '{not json')
         write(os.path.join(d, 'coding-backup-array.json'), '[]')
         write(os.path.join(d, 'notes.json'), '{}')
@@ -290,6 +300,46 @@ class BackupList(unittest.TestCase):
         self.assertEqual(rows[0]['cafds'], 2)
         self.assertEqual(bi.latest_coding_backup(d), rows[0]['path'])
         self.assertIsNone(bi.latest_coding_backup(d, '0000001'))
+
+        path = rows[0]['path']
+        self.assertEqual(bi.saved_backup_status(path, VIN), 'Check VIN')
+        ncd_file = cb.ncd_files(path)[0]
+        write(ncd_file, 'truncated')
+        self.assertEqual(bi.list_coding_backups(d)[0]['data'], 'Check NCD')
+        os.remove(ncd_file)
+        self.assertFalse(bi.list_coding_backups(d)[0]['ncd'])
+
+    def test_metadata_is_not_proof_of_an_export(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'coding-backup-old.json')
+            b = {'vin': VIN, 'taken': '20261128T191502Z', 'ncd_captured': True,
+                 'ncd_protocol': 'confirmed', 'cafd': []}
+            for protocol in ('external', 'confirmed'):
+                write_json(path, dict(b, ncd_protocol=protocol))
+                row, = bi.list_coding_backups(d)
+                self.assertEqual(row['data'], 'Check NCD')
+                self.assertFalse(row['ncd'])
+            write_json(path, dict(b, coding={'dids': {}}, ncd_captured=False))
+            self.assertEqual(bi.list_coding_backups(d)[0]['data'], 'JSON only')
+
+    def test_preflight_reports_failures_and_missing_files(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(bi, '_run_coding') as run:
+            lines = ['Read-only coding backup written to: ' + d]
+            for result in ((0, []), (0, lines), (1, lines)):
+                run.return_value = result
+                with self.assertRaises(bi.InstallerError):
+                    bi.do_preflight_backup(lambda _: None, out_dir=d)
+            for name in ('backup.json', 'coding_MGU.txt', 'RESTORE.txt'):
+                write(os.path.join(d, name), 'test')
+            with self.assertRaisesRegex(bi.InstallerError, 'did not verify'):
+                bi.do_preflight_backup(lambda _: None, out_dir=d)
+            run.return_value = (0, lines)
+            self.assertEqual(bi.do_preflight_backup(lambda _: None, out_dir=d), d)
+
+    def test_config_must_be_an_object(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(bi, 'CONFIG', os.path.join(d, 'cfg')):
+            write(bi.CONFIG, '[]')
+            self.assertEqual(bi.load_config(), {})
 
     def test_when_and_summary(self):
         self.assertEqual(bi.backup_when('20261128T191502Z'), '26-11-28 19:15')

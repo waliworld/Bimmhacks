@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Screenshots of the Bimmhacks MGU Tool window (developer tool, not shipped):
 
-    xvfb-run -a -s "-screen 0 1040x980x24" python3 installer/tests/desktop_shots.py
+    xvfb-run -a -s "-screen 0 1200x1320x24" python3 installer/tests/desktop_shots.py
 
 Needs Tk (python3-tk), Xvfb and ImageMagick (`import`; `convert`/`montage` optional). Nothing else -
-it captures the three tabs as they open (static views), so there is no car, no network and no Store
+it captures all five tabs as they open (static views), so there is no car, no network and no Store
 checkout to set up. Writes installer/screenshots/NN-name.png + a one-page overview, and refreshes
 installer/screenshot.png (the README's picture). Only you see the result.
 """
@@ -14,9 +14,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 OUT = os.environ.get('OUT') or os.path.join(REPO, 'installer', 'screenshots')
 os.makedirs(OUT, exist_ok=True)
-W, H = 1020, 940
+W, H = 1170, 1290
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(REPO, 'installer'))
 sys.path.insert(0, os.path.join(REPO, 'tools', 'idrive7-8-ssh-root'))
+import coding_backup as cb
 import bimmhacks_installer as bi  # noqa: E402
 from tkinter import messagebox    # noqa: E402
 
@@ -40,9 +41,14 @@ json.dump({'vin': VIN, 'key': key, 'ip': '169.254.36.47', 'arch': 'id7'}, open(b
 # two demo backups so the One-click tab's Backups list shows what it looks like with real rows
 os.makedirs(bi.CODING_BACKUP_DIR)
 for taken, ncd in (('20261128T191502Z', True), ('20261102T101144Z', False)):
-    json.dump({'tool': 'bimmhacks coding backup', 'taken': taken, 'vin': VIN, 'arch': 'id7', 'ncd_captured': ncd,
-               'cafd': [{'version': '00003E52', 'trip': '008.040.031'}]},
-              open(os.path.join(bi.CODING_BACKUP_DIR, 'coding-backup-%s-%s.json' % (VIN, taken)), 'w'))
+    cb.write({'tool': 'bimmhacks coding backup', 'schema': cb.SCHEMA, 'taken': taken, 'vin': VIN,
+              'arch': 'id7', 'ncd_captured': ncd, 'ncd_protocol': 'confirmed' if ncd else None,
+              'cafd': [{'version': '00003E52', 'trip': '008.040.031'}],
+              'coding': {'cafd': '00003E52', 'version': '008.040.031', 'dids': {'0x3000': 'abcd'}}
+              if ncd else None}, bi.CODING_BACKUP_DIR, log=lambda _: None)
+
+os.environ['BIMMHACKS_ASSISTANCE_URL'] = 'https://support.example.org'
+bi.coding_write_ready = bi.coding_signer_configured = lambda: False
 
 # the window never talks to a car or shows a blocking dialog in this static tour
 messagebox.showinfo = messagebox.showerror = messagebox.showwarning = lambda *a, **k: None
@@ -70,7 +76,13 @@ def mainloop(root, *a):
 
     def shot(name):
         root.update(); root.update_idletasks()
-        os.system('import -window root -crop %dx%d+0+0 %s/%s.png' % (W, H, OUT, name))
+        canvas = next(w for w in root.winfo_children() if isinstance(w, tk.Canvas))
+        content_height = int(canvas.cget('scrollregion').split()[-1])
+        height = min(H, canvas.winfo_y() + content_height + 4)
+        root.geometry('%dx%d+0+0' % (W, height))
+        root.update()
+        subprocess.run(['import', '-window', 'root', '-crop', '%dx%d+0+0' % (W, height),
+                        os.path.join(OUT, name + '.png')], check=True)
         shots.append(name)
 
     tabs = lambda: all_of(root, lambda c: isinstance(c, tk.Label) and c.cget('cursor') == 'hand2')
@@ -84,6 +96,7 @@ def mainloop(root, *a):
         go_tab(1); shot('02-root-access')    # root access + the coding backup / restore card
         go_tab(2); shot('03-app-store')      # the on-car App Store installer
         go_tab(3); shot('04-credits')
+        go_tab(4); shot('05-remote-assistance')
         print('shots:', len(shots))
         root.destroy()
 
@@ -105,14 +118,18 @@ def finish():
             p = os.path.join(OUT, n)
             subprocess.run(['convert', p, '-colors', '256', '-define', 'png:compression-level=9', p], check=True)
     sheet = os.path.join(OUT, '00-overview.png')
-    tiles = ['01-one-click.png', '02-root-access.png', '03-app-store.png', '04-credits.png']
+    tiles = ['01-one-click.png', '02-root-access.png', '03-app-store.png', '04-credits.png', '05-remote-assistance.png']
     if shutil.which('montage') and all(t in names for t in tiles):
-        subprocess.run(['montage'] + [os.path.join(OUT, t) for t in tiles] + ['-tile', '2x2', '-geometry',
-                       '680x626+8+8', '-background', '#d9dde3', sheet], check=True)
+        paths = [os.path.join(OUT, t) for t in tiles]
+        pocket = os.path.join(REPO, 'installer', 'pocket-screenshot.png')
+        if os.path.isfile(pocket):
+            paths.append(pocket)
+        subprocess.run(['montage'] + paths + ['-tile', '2x3', '-geometry',
+                       '680x730+8+8', '-background', '#dae2ee', sheet], check=True)
         if shutil.which('convert'):
             subprocess.run(['convert', sheet, '-depth', '8', '-colors', '256', '-define',
                             'png:compression-level=9', 'PNG8:' + sheet], check=True)
-    if '01-one-click.png' in names:
+    if '01-one-click.png' in names and not os.environ.get('OUT'):
         shutil.copyfile(os.path.join(OUT, '01-one-click.png'), os.path.join(REPO, 'installer', 'screenshot.png'))
     print('screenshots in', OUT, '-', len(names), 'steps')
 

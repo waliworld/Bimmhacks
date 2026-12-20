@@ -9,19 +9,18 @@ Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
 3. An **on-car App Store** — once it is installed, you browse, install and update every app from the
    car's own screen (RideTube, cluster/HUD maps, IterioDev's car-apps, and your own repo).
 
-Apps are **not** built on the PC any more: they come from the on-car Store. The installer window has
-tabs for **One-click**, **Root access**, **App Store**, **Credits** and **Remote Assistance**. **One-click**
-does the whole job from one screen (see below); the other tabs are the same steps one button at a time.
-The **Car** panel at the
-top (VIN, head unit, root SSH key, IP address) is shared, and the **Activity** log at the bottom shows
-what every button did.
+The desktop installer has five tabs. **One-click**, **Root access** and **App Store** share the
+**Vehicle details** panel. Check the VIN and head unit before each job. Changing the VIN clears the
+backup confirmation. Scroll down to see the **Activity log**. **Credits** lists the contributors.
+**Remote Assistance** hides vehicle details and the log.
 
 > Flashing app and installer developed by **Mr. Wali**. Root tool and Store are open source — see the
 > **Credits** tab.
 
 ## Remote Assistance
 
-Open the setup link from your technician, or go to **Remote Assistance → Windows setup**. Enter the
+Choose **Get help from a technician** on One-click or open **Remote Assistance** directly.
+Select **Windows setup** for the guide. Enter the
 portal address first if you have one. Leaving it blank opens the guide on your laptop. You can also
 open `assistance/web/index.html` directly from the extracted PC package.
 
@@ -88,8 +87,18 @@ The first tab does the whole job and keeps every backup in one list.
    manual steps remain. A failed or blocked run exits with code 1.
 
 **Backups (right-hand card).** Every coding backup this tool has taken, for every car, newest first.
-**Data** shows `full` for a native `.ncd` export, `external` for a capture from an external tool,
-`JSON only` when the coding bytes could not be exported, and `info` for software versions alone. Pick one →
+Choose **Refresh** after moving or changing files. The **Data** column describes what is on disk.
+
+| Data | What it means |
+| --- | --- |
+| full | The local NCD matches the saved coding bytes and CAFD. Vehicle authorization is still required. |
+| external | An external NCD matches a recorded CAFD. Check it with the original tool. |
+| JSON only | The coding bytes were saved without an NCD export. |
+| info | The snapshot includes version information only. |
+| Check VIN | The backup has no valid vehicle identifier. |
+| Check NCD | The file is missing, damaged, unsupported or inconsistent with its manifest. |
+
+Select a row for
 **Verify** (read-only comparison of coding bytes and exact CAFD versions) · **Dry run** (writes nothing) · **Restore (needs signer)** — it
 refuses a backup from a different VIN, but a wiped/default CAFD (the state right after a flash) is expected
 and allowed. The Restore button requires a working authorized signer. **Open folder** shows the manifest,

@@ -24,6 +24,7 @@ import time
 import unittest
 import zipfile
 from io import BytesIO
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -360,6 +361,17 @@ class ReadOnlyActions(unittest.TestCase):
             self.assertEqual(rest['lines'], [])
             self.assertEqual(rest['next'], first['next'])
 
+    def test_snapshot_without_ncd_is_a_warning(self):
+        with Box() as box, patch.object(bi, 'do_backup_coding') as backup:
+            path = os.path.join(box.dir, 'coding-backup-test')
+            with open(path + '.json', 'w') as f:
+                json.dump({'vin': VIN, 'schema': 3, 'coding': None, 'ncd_captured': False}, f)
+            backup.return_value = path + '.txt'
+            self.assertEqual(box.run('backup-coding')[0], 202)
+            last = box.wait()['last']
+            self.assertTrue(last['warning'])
+            self.assertIn('Do not flash', last['message'])
+
     def test_coding_snapshot_is_written_and_downloadable(self):
         with Box(pin='1234') as box, FakeCar(vin=VIN) as car:
             box.call('/api/car', {'vin': VIN, 'gateway': '127.0.0.1', 'ip': '127.0.0.1'})
@@ -367,6 +379,7 @@ class ReadOnlyActions(unittest.TestCase):
             self.assertEqual(st, 202, r)
             s = box.wait()
             self.assertTrue(s['last']['ok'], s['last'])
+            self.assertFalse(s['last'].get('warning'))
             # reading coding enters the extended session (10 03, which writes nothing) then reads with 0x22;
             # faults come from 0x19. Nothing that writes or reprograms.
             self.assertTrue(car.services() <= {0x22, 0x19, 0x10}, sorted(hex(s) for s in car.services()))
