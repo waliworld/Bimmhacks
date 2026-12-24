@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import bimmhacks_installer as app
+import coding_backup as cb
 
 try:
     import tkinter as tk
@@ -64,6 +65,76 @@ class Desktop(unittest.TestCase):
         self.tabs[index].event_generate('<Button-1>')
         self.root.update()
 
+    def wait_for_dialog(self, dialog):
+        end = time.monotonic() + 3
+        while not dialog.called and time.monotonic() < end:
+            self.root.update()
+            time.sleep(.01)
+        dialog.assert_called_once()
+
+    def test_unavailable_restore_offers_only_backup_without_store_dependencies(self):
+        def check():
+            self.vin.insert(0, 'WBA12345678901234')
+            next(w for w in widgets(self.root) if isinstance(w, ttk.Combobox)).current(0)
+            with patch.object(app, 'find_node', return_value=None) as node, \
+                    patch.object(app, 'find_ssh', return_value=None) as ssh, \
+                    patch.object(app, 'do_full_setup', return_value=app.Done('NCD checked')) as setup, \
+                    patch.object(messagebox, 'askokcancel', return_value=False) as confirm, \
+                    patch.object(messagebox, 'showerror') as error, \
+                    patch.object(messagebox, 'showwarning') as warning:
+                self.control('Run all').invoke()
+                setup.assert_not_called()
+                self.assertIn('Back up only', confirm.call_args[0][0])
+                self.assertIn('Automatic restore is unavailable', confirm.call_args[0][1])
+                confirm.return_value = True
+                self.control('Run all').invoke()
+                self.wait_for_dialog(warning)
+                setup.assert_called_once()
+                self.assertEqual(setup.call_args[0][3], ['backup'])
+                self.assertIn('NCD checked', warning.call_args[0][1])
+                self.assertIn('Backup only', warning.call_args[0][1])
+                error.assert_not_called()
+                node.assert_not_called()
+                ssh.assert_not_called()
+        self.open_window(check)
+
+    def test_store_prerequisite_failure_still_allows_a_checked_backup(self):
+        vin = 'WBA12345678901234'
+
+        def save(log, **kwargs):
+            snap = {'schema': cb.SCHEMA, 'vin': vin, 'taken': '20261130T120000Z',
+                    'ncd_captured': True, 'ncd_protocol': 'confirmed',
+                    'cafd': [{'version': '000000AB', 'trip': '001.002.003'}],
+                    'coding': {'cafd': '000000AB', 'version': '001.002.003', 'dids': {'0x3000': 'abcd'}}}
+            return cb.write(snap, app.CODING_BACKUP_DIR, log=log)
+
+        def check():
+            self.vin.insert(0, vin)
+            self.control('Flash and enable SSH').invoke()
+            self.control('Restore saved coding').invoke()
+            with patch.object(app, 'find_node', return_value=None), \
+                    patch.object(app, 'do_backup_coding', side_effect=save) as backup, \
+                    patch.object(app, 'do_store_install') as store, \
+                    patch.object(app, 'do_root') as flash, \
+                    patch.object(app, 'do_restore_coding') as restore, \
+                    patch.object(messagebox, 'askokcancel', return_value=True) as confirm, \
+                    patch.object(messagebox, 'showerror') as error, \
+                    patch.object(messagebox, 'showwarning') as warning:
+                self.control('Run all').invoke()
+                self.wait_for_dialog(warning)
+                self.assertIn('Node.js', confirm.call_args[0][1])
+                self.assertIn('NCD checked', warning.call_args[0][1])
+                backup.assert_called_once()
+                self.assertEqual(backup.call_args[1]['vin'], vin)
+                flash.assert_not_called()
+                restore.assert_not_called()
+                store.assert_not_called()
+                error.assert_not_called()
+                table = next(w for w in widgets(self.root) if isinstance(w, ttk.Treeview))
+                item, = table.get_children()
+                self.assertEqual(table.set(item, 'data'), 'full')
+        self.open_window(check)
+
     def test_help_navigation_and_privacy(self):
         def tour():
             self.assertEqual(len(self.tabs), 5)
@@ -102,10 +173,7 @@ class Desktop(unittest.TestCase):
                     patch.object(messagebox, 'showerror') as error, patch.object(messagebox, 'showinfo') as info:
                 self.control('Read-only backup').invoke()
                 self.assertTrue(self.vin.instate(['readonly']))
-                end = time.monotonic() + 3
-                while not error.called and time.monotonic() < end:
-                    self.root.update()
-                    time.sleep(.01)
+                self.wait_for_dialog(error)
                 error.assert_called_once_with('Bimmhacks', 'Incomplete')
                 info.assert_not_called()
             self.assertTrue(box.instate(['!selected']))

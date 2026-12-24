@@ -67,8 +67,9 @@ The desktop installer has five tabs. On smaller screens, the cards stack and the
   (backup gate, head-unit mismatch refusal, CAFD+VIN match on restore). It stops at the first problem and
   lists what is done and what is left. A flash requires a new, intact `.ncd` for the selected VIN. Automatic
   coding restore needs an authorized signer or compatible coding tool. **The bundled signer is for
-  simulation only.** When Flash and Restore are both selected, One-click keeps the backup and stops before
-  flashing if it cannot find a compatible restore configuration. It marks native restore complete only after
+  simulation only.** If automatic restore is unavailable or a required Store program is missing,
+  the desktop app offers **Back up only?** before starting. A backup-only run skips all vehicle changes.
+  To check a manual recovery, select the original backup and choose **Verify**. One-click marks native restore complete only after
   checking the coding and CAFD versions after restart. Manual verification remains pending when the Store
   step is omitted or an external tool handles restore. The CLI returns 3 when manual steps remain. The
   **Backups** list on the right holds every backup for every car, with Verify / Dry run / Restore / Open folder.

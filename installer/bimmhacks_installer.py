@@ -1897,8 +1897,7 @@ def run_gui():
     def update_setup_note(*_):
         flash, restore = oc_steps['flash'].get(), oc_steps['restore'].get()
         if restore and not coding_write_ready():
-            text = ('Automatic restore is unavailable. Setup will stop after backup, before flashing.' if flash
-                    else 'Automatic restore is unavailable. You will need a supported coding tool.')
+            text = 'Automatic restore is unavailable. Run all will offer a backup only. No changes will be made to the car.'
         elif flash:
             text = 'Flashing erases coding and BMW Digital Key pairings. Keep a verified backup and a charger connected.'
         elif restore:
@@ -1914,36 +1913,55 @@ def run_gui():
     def on_run_all():
         vin, _, _, arch = conn_values()
         steps = ['backup'] + [k for k in ('flash', 'restore', 'store') if oc_steps[k].get()]
-        if 'flash' in steps and not arch:
-            messagebox.showwarning('One-click', 'Identify the car first (or pick the Head unit above). There is '
-                                   'no default head unit - the wrong one can leave the unit on the blue screen.')
+        if not re.fullmatch(r'[A-HJ-NPR-Z0-9]{17}', vin):
+            messagebox.showwarning('One-click', 'Identify the car first or enter its 17-character VIN.')
             return
-        if not vin:
-            messagebox.showwarning('One-click', 'Identify the car first (or type the VIN above).')
-            return
-        lines = ['Car: %s   Head unit: %s' % (vin, arch or '-'), '']
-        lines += ['  %d. %s' % (i + 1, STEP_NAMES[k]) for i, k in enumerate(s for s in ONE_CLICK_STEPS if s in steps)]
-        lines.append('')
-        if 'flash' in steps:
-            lines.append('The flash wipes the coding and the BMW Digital Key pairings (re-pair keys after).')
-            if (arch or '').startswith('id8'):
-                lines.append('id8: bdc3 = M2/M3/M4/X3M/X4M, bcp = X7 LCI / XM / U-chassis. Is %s right?' % arch)
-        if 'restore' in steps:
-            if coding_write_ready():
+
+        # Never check Store prerequisites for a run that can only save a backup.
+        # Pin the approved steps before starting the worker, even if settings change.
+        blocked = None
+        node = ssh = None
+        if 'restore' in steps and not coding_write_ready():
+            blocked = 'Automatic restore is unavailable. The bundled signer supports simulation only.'
+        elif 'store' in steps:
+            try:
+                node, ssh = need_node(), need_ssh()
+            except InstallerError as error:
+                blocked = 'The App Store step is unavailable. ' + str(error)
+
+        if blocked:
+            if not messagebox.askokcancel('Back up only?', '%s\n\nSave a new coding backup for %s?\n'
+                                          'No flash, restore or App Store installation will run.\n\n'
+                                          'Already restored manually? Cancel, select the original backup '
+                                          'and choose Verify.' % (blocked, vin)):
+                return
+            steps = ['backup']
+        else:
+            if 'flash' in steps and not arch:
+                messagebox.showwarning('One-click', 'Identify the car first (or pick the Head unit above). There is '
+                                       'no default head unit - the wrong one can leave the unit on the blue screen.')
+                return
+            lines = ['Car: %s   Head unit: %s' % (vin, arch or '-'), '']
+            lines += ['  %d. %s' % (i + 1, STEP_NAMES[k]) for i, k in enumerate(steps)]
+            lines.append('')
+            if 'flash' in steps:
+                lines.append('The flash wipes the coding and the BMW Digital Key pairings (re-pair keys after).')
+                if arch.startswith('id8'):
+                    lines.append('id8: bdc3 = M2/M3/M4/X3M/X4M, bcp = X7 LCI / XM / U-chassis. Is %s right?' % arch)
+            if 'restore' in steps:
                 lines.append('Restore is configured. Vehicle authorization and CAFD recovery are unverified.')
-            else:
-                lines.append('Automatic restore is unavailable. The bundled signer is for bench tests only.')
-                if 'flash' in steps:
-                    lines.append('One-click will save the backup and stop before flashing.')
-        lines.append('Wired ENET, ignition on, battery charger on. Run now?')
-        if not messagebox.askokcancel('Run all', '\n'.join(lines)):
-            return
-        want_store = 'store' in steps
+            lines.append('Wired ENET, ignition on, battery charger on. Run now?')
+            if not messagebox.askokcancel('Run all', '\n'.join(lines)):
+                return
 
         def w():
             try:
-                return do_full_setup(log, vin, arch, steps, node=need_node() if want_store else None,
-                                     ssh=need_ssh() if want_store else None)
+                if blocked:
+                    log('Backup only. ' + blocked)
+                result = do_full_setup(log, vin, arch, steps, node=node, ssh=ssh)
+                if blocked:
+                    return NeedsAttention('Backup only. ' + blocked + '\n\n' + str(result))
+                return result
             finally:
                 q.put(('refresh_backups',))
         start(w, 'One-click finished - see the activity log.')
@@ -1955,7 +1973,7 @@ def run_gui():
     # ---- right: every backup, every car, in one list ------------------------------------------------
     b0 = card(r0c)
     title(b0, 'Backup & restore')
-    para(b0, 'Select a backup to verify it against the car or preview a restore. Only a full backup has a matching local NCD for direct restore.')
+    para(b0, 'Already restored manually? Select the original backup and choose Verify to compare coding and CAFD versions without writing to the car.')
     table = tk.Frame(b0, bg=PANEL)
     table.pack(fill='x', padx=18, pady=(12, 6))
     bt = ttk.Treeview(table, columns=('vin', 'taken', 'data'), show='headings', height=5, selectmode='browse')

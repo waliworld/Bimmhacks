@@ -57,7 +57,15 @@ Closing Bimmhacks or letting the portal time out leaves those apps running.
 
 ## One-click (everything in one place)
 
-The first tab does the whole job and keeps every backup in one list.
+**Already restored the car manually?** After the head unit restarts, select the original
+Bimmhacks backup from before the change and choose **Verify**. This read-only check compares
+the VIN, coding values and CAFD versions. **Run all** starts a new backup of the current car.
+A new backup cannot tell you whether the original settings came back.
+
+If automatic restore is unavailable or the selected Store step is missing a prerequisite,
+the desktop app offers **Back up only?**. Cancel to leave the car and backup folder alone.
+Accept to save a new backup and check the exported NCD. The app skips the flash, restore and
+Store steps for that run. A snapshot warning means it could not verify a complete NCD.
 
 1. **Wired ENET cable, ignition on, battery charger on.**
 2. **Identify car (read-only).** One read fills the **VIN** and the **Head unit** box. iDrive 8 is set to
