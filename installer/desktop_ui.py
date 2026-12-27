@@ -179,10 +179,15 @@ class Workspace:
             canvas.itemconfig(window, width=min(1140, event.width - (64 if event.width > 980 else 36)))
             cells = self.strip.winfo_children()
             tabs_width = sum(w.winfo_reqwidth() for w in cells)
-            columns = 3 if event.width < tabs_width + 65 else len(cells)
+            columns = len(cells)
+            for count in (4, 3, 2):
+                if event.width >= tabs_width + 65:
+                    break
+                columns = count
+                tabs_width = sum(max(w.winfo_reqwidth() for w in cells[i::count]) for i in range(count))
             for i, cell in enumerate(cells):
                 cell.grid(row=i // columns, column=i % columns, sticky='w')
-            side = 'top' if event.width < identity.winfo_reqwidth() + tabs_width + 65 else 'right'
+            side = 'top' if columns < len(cells) or event.width < identity.winfo_reqwidth() + tabs_width + 65 else 'right'
             if self.strip.pack_info()['side'] != side:
                 identity.pack_configure(side='top' if side == 'top' else 'left', anchor='w', pady=8 if side == 'top' else 14)
                 self.strip.pack_configure(side=side, anchor='w')

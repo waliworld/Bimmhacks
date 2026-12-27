@@ -599,24 +599,42 @@ def inspect_ncd(path, backup=None):
 def check_flash_backup(backup_json, vin):
     """Refuse an automatic flash unless the backup contains a usable NCD for the selected vehicle."""
     snap = load_backup(backup_json)
-    if snap.get('vin') != vin.upper():
+    if not VIN_RE.fullmatch((vin or '').upper()) or snap.get('vin') != vin.upper():
         raise CodingError('The backup VIN could not be confirmed for the selected car.')
     protocol = snap.get('ncd_protocol')
-    if not snap.get('ncd_captured') or protocol not in ('confirmed', 'external'):
+    if snap.get('ncd_captured') is not True or protocol not in ('confirmed', 'external'):
         raise CodingError('The backup has no usable .ncd. Keep the snapshot and obtain a complete coding backup.')
-    cafds = {_coding_cafd(snap)} if protocol == 'confirmed' else _backup_cafds(snap)
-    want = _coding_from_backup(snap) if protocol == 'confirmed' else None
-    for path in ncd_files(backup_json):
+    expected = _backup_cafds(snap)
+    want = _coding_from_backup(snap)
+    if not expected or len(expected) != len(snap['cafd']):
+        raise CodingError('The backup has missing or ambiguous CAFD versions.')
+    if protocol == 'confirmed' and (not want or expected != {_coding_cafd(snap)}):
+        raise CodingError('This capture does not cover every CAFD in the backup. Keep the original files.')
+    files = ncd_files(backup_json)
+    # Older external manifests did not list the exported file. Never accept an
+    # unlisted second file or hand an ambiguous directory to a coding tool.
+    declared = snap.get('ncd_files')
+    if (declared is not None and (not isinstance(declared, list)
+            or not all(isinstance(name, str) for name in declared)
+            or ((declared or protocol == 'confirmed') and sorted(declared) != [os.path.basename(p) for p in files]))):
+        raise CodingError('The NCD file list differs from the backup manifest.')
+    error = 'No intact .ncd set matches all saved CAFD versions and coding data. Keep the original backup.'
+    if len(files) != len(expected):
+        raise CodingError(error)
+    remaining = expected.copy()
+    for path in files:
         try:
             with open(path, encoding='ascii') as stream:
                 ncd = srec.parse_ncd(stream.read())
-        except (OSError, ValueError, srec.SrecError):
-            continue
-        if (ncd['cafd_id'], ncd['version']) not in cafds or not ncd['did_data']:
-            continue
-        if want is None or (ncd['record_count_verified'] and ncd['did_data'] == want):
-            return protocol
-    raise CodingError('No intact .ncd matches the coding backup and its CAFD. Take a new backup before flashing.')
+        except (OSError, ValueError, srec.SrecError) as exc:
+            raise CodingError(error) from exc
+        pair = ncd['cafd_id'], ncd['version']
+        if pair not in remaining or not ncd['did_data'] or not ncd['record_count_verified']:
+            raise CodingError(error)
+        if want and pair == _coding_cafd(snap) and ncd['did_data'] != want:
+            raise CodingError(error)
+        remaining.remove(pair)
+    return protocol
 
 
 def _read_vin(client):

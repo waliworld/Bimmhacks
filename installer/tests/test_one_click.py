@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -102,6 +103,101 @@ class Harness(unittest.TestCase):
 
 
 class FullSetup(Harness):
+    def original(self):
+        path = bi.do_backup_coding(self.lines.append, vin=VIN)[:-4] + '.json'
+        self.calls.clear()
+        return path
+
+    @patch.object(bi, 'coding_signer_configured', return_value=True)
+    def test_recovery_uses_selected_original_not_newest_capture(self, _signer):
+        original = self.original()
+        before = Path(original).read_bytes()
+        with patch.object(bi, 'do_restore_coding', return_value=0) as restore, \
+                patch.object(bi, 'do_verify_coding', return_value=True) as verify:
+            result = bi.do_full_setup(self.lines.append, VIN, 'id7', ['restore', 'store'], original_backup=original)
+        self.assertNotIsInstance(result, bi.NeedsAttention)
+        self.assertEqual(restore.call_args[0][1], original)
+        self.assertEqual(verify.call_args[0][1], original)
+        self.assertEqual(Path(original).read_bytes(), before)
+        self.assertEqual(len(bi.list_coding_backups()), 2)
+
+    @patch.object(bi, 'coding_signer_configured', return_value=True)
+    def test_no_implicit_recovery_from_new_snapshot(self, _signer):
+        self.original()
+        result = bi.do_full_setup(self.lines.append, VIN, 'id7', ['restore', 'store'])
+        self.assertIsInstance(result, bi.NeedsAttention)
+        self.assertIn('Select the original', result)
+        self.assertEqual(self.order(), ['backup'])
+
+    def test_wrong_original_vin_stops_before_capture(self):
+        with self.assertRaisesRegex(bi.InstallerError, 'backup VIN'):
+            bi.do_full_setup(self.lines.append, 'WBA00000000000001', 'id7', ['restore'],
+                             original_backup=self.original())
+        self.assertEqual(self.order(), [])
+
+    @patch.object(bi, 'coding_signer_configured', return_value=True)
+    def test_corrupt_new_capture_blocks_restore_even_without_flash(self, _signer):
+        original = self.original()
+        self.corrupt = True
+        with self.assertRaisesRegex(bi.InstallerError, 'No intact'):
+            bi.do_full_setup(self.lines.append, VIN, 'id7', ['restore'], original_backup=original)
+        self.assertEqual(self.order(), ['backup'])
+
+    def test_mismatched_current_cafd_prevents_external_restore(self):
+        original = self.original()
+        saved = cb.load_backup(original)
+        saved['cafd'][0]['trip'] = saved['coding']['version'] = '001.002.004'
+        different = cb.write(saved, self.dir, log=self.lines.append)[:-4] + '.json'
+        with patch.object(bi, 'coding_mode', return_value='external'), \
+                patch.object(bi, 'do_restore_coding_external') as restore, \
+                self.assertRaisesRegex(bi.InstallerError, 'current CAFD versions differ'):
+            bi.do_full_setup(self.lines.append, VIN, 'id7', ['restore'], original_backup=different)
+        restore.assert_not_called()
+
+    def test_snapshot_only_blocks_store_even_without_flash(self):
+        self.ncd = False
+        with self.assertRaisesRegex(bi.InstallerError, 'no usable'):
+            bi.do_full_setup(self.lines.append, VIN, 'id7', ['store'])
+        self.assertEqual(self.order(), ['backup'])
+
+    @patch.object(bi, 'coding_signer_configured', return_value=True)
+    def test_modified_original_after_restart_is_never_passed_as_verified(self, _signer):
+        original = self.original()
+        def change(*args, **kwargs):
+            data = cb.load_backup(original)
+            data['taken'] = '20261130T160000Z'
+            write_json(original, data)
+        with patch.object(bi, 'do_restart_head_unit', side_effect=change), \
+                self.assertRaisesRegex(bi.InstallerError, 'original backup changed'):
+            bi.do_full_setup(self.lines.append, VIN, 'id7', ['restore', 'store'], original_backup=original)
+        self.assertEqual(self.order(), ['backup', 'restore'])
+
+    def test_external_tool_can_only_change_its_copies(self):
+        original = self.original()
+        def change(folder, **kwargs):
+            self.assertNotEqual(kwargs['backup_json'], original)
+            Path(kwargs['backup_json']).write_bytes(b'overwritten')
+            next(Path(folder).glob('*.ncd')).unlink()
+        with patch('coding_external.restore', side_effect=change):
+            bi.do_restore_coding_external(self.lines.append, original, vin=VIN)
+        self.assertEqual(cb.check_flash_backup(original, VIN), 'confirmed')
+
+    def test_external_capture_keeps_original_manifest(self):
+        self.ncd = False
+        original = self.original()
+        before = Path(original).read_bytes()
+        def capture(**kwargs):
+            Path(kwargs['ncd_out']).write_bytes(cb.srec.write_ncd('000000AB', (1, 2, 3), {0x3000: b'ab'}).encode())
+        with patch('coding_external.backup', side_effect=capture):
+            saved = bi.do_backup_coding_external(self.lines.append, original, vin=VIN)
+        self.assertNotEqual(original, saved)
+        self.assertEqual(Path(original).read_bytes(), before)
+        self.assertEqual(cb.check_flash_backup(saved, VIN), 'external')
+        ncd = Path(cb.ncd_files(saved)[0])
+        ncd.write_bytes(b'\n'.join(ncd.read_bytes().splitlines()[:-1]))
+        with self.assertRaisesRegex(cb.CodingError, 'No intact'):
+            cb.check_flash_backup(saved, VIN)
+
     def assert_backup_only(self):
         with self.assertRaisesRegex(bi.InstallerError, 'Automatic restore is unavailable'):
             bi.do_full_setup(self.lines.append, VIN, 'id8-bdc3', ['flash', 'restore', 'store'])
@@ -146,7 +242,7 @@ class FullSetup(Harness):
 
     @patch.object(bi, 'coding_signer_configured', return_value=True)
     def test_pre_reset_match_keeps_verification_pending_without_store(self, _signer):
-        result = bi.do_full_setup(self.lines.append, VIN, 'id7', ['backup', 'restore'])
+        result = bi.do_full_setup(self.lines.append, VIN, 'id7', ['backup', 'restore'], original_backup=self.original())
         self.assertEqual(self.order(), ['backup', 'restore'])
         self.assertIsInstance(result, bi.NeedsAttention)
         self.assertIn('Run Verify coding', result)
@@ -156,7 +252,7 @@ class FullSetup(Harness):
     def test_missing_restore_result_does_not_count_as_success(self, _signer):
         bi.do_restore_coding = lambda *args, **kwargs: None
         with self.assertRaisesRegex(bi.InstallerError, 'no confirmed result'):
-            bi.do_full_setup(self.lines.append, VIN, 'id7', ['backup', 'restore', 'store'])
+            bi.do_full_setup(self.lines.append, VIN, 'id7', ['backup', 'restore', 'store'], original_backup=self.original())
         self.assertNotIn('store', self.order())
 
     def test_stops_at_the_first_failure(self):
@@ -287,8 +383,7 @@ class BackupList(unittest.TestCase):
                                 ('WBS43AY0XRFR92816', '20261126T200000Z', True)):
             cb.write({'schema': cb.SCHEMA, 'vin': vin, 'taken': taken, 'ncd_captured': ncd,
                       'ncd_protocol': 'confirmed' if ncd else None,
-                      'cafd': [{'version': '000000AB', 'trip': '001.002.003'},
-                               {'version': '000000AC', 'trip': '001.002.003'}],
+                      'cafd': [{'version': '000000AB', 'trip': '001.002.003'}],
                       'coding': {'cafd': '000000AB', 'version': '001.002.003', 'dids': {'0x3000': 'abcd'}}
                       if ncd else None}, d, log=lambda _: None)
         write(os.path.join(d, 'coding-backup-broken.json'), '{not json')
@@ -297,7 +392,7 @@ class BackupList(unittest.TestCase):
         rows = bi.list_coding_backups(d)
         self.assertEqual([r['vin'] for r in rows], ['WBS43AY0XRFR92816', 'WBA00000000000001'])
         self.assertEqual([r['ncd'] for r in rows], [True, False])
-        self.assertEqual(rows[0]['cafds'], 2)
+        self.assertEqual(rows[0]['cafds'], 1)
         self.assertEqual(bi.latest_coding_backup(d), rows[0]['path'])
         self.assertIsNone(bi.latest_coding_backup(d, '0000001'))
 

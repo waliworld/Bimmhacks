@@ -35,7 +35,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, 'installer'))
 sys.path.insert(0, SSHROOT)
 
-from fake_enet import FakeCar            # noqa: E402
+from fake_enet import DEFAULT_SVK, FakeCar            # noqa: E402
 from test_root_enable import FakeSsh, port_bindable   # noqa: E402
 import bimmhacks_installer as bi          # noqa: E402
 import pocket_server                      # noqa: E402
@@ -372,8 +372,19 @@ class ReadOnlyActions(unittest.TestCase):
             self.assertTrue(last['warning'])
             self.assertIn('Do not flash', last['message'])
 
+    def test_partial_multi_cafd_snapshot_warns_and_keeps_files(self):
+        with Box() as box, FakeCar(vin=VIN):
+            box.call('/api/car', {'vin': VIN, 'gateway': '127.0.0.1', 'ip': '127.0.0.1'})
+            self.assertEqual(box.run('backup-coding')[0], 202)
+            result = box.wait()
+            self.assertTrue(result['last']['warning'])
+            self.assertIn('Do not flash', result['last']['message'])
+            self.assertEqual(len(result['snapshots']), 2)
+
     def test_coding_snapshot_is_written_and_downloadable(self):
-        with Box(pin='1234') as box, FakeCar(vin=VIN) as car:
+        # This simulated unit has one CAFD and a complete single-file export.
+        single = [r for r in DEFAULT_SVK if r[1] != 0xAC]
+        with Box(pin='1234') as box, FakeCar(vin=VIN, svk=single) as car:
             box.call('/api/car', {'vin': VIN, 'gateway': '127.0.0.1', 'ip': '127.0.0.1'})
             st, r = box.run('backup-coding')
             self.assertEqual(st, 202, r)

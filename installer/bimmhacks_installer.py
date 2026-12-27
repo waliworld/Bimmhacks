@@ -33,8 +33,9 @@ Stage A (root access) also needs the `cryptography` Python package; the installe
 it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
+from collections import namedtuple
 
-VERSION = '1.32.1'
+VERSION = '1.33.0-preview.2'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -728,38 +729,69 @@ def _backup_ncd_state(backup_json):
         return False, None
 
 
-def do_restore_coding_external(log, backup_json, ncd_path, vin=None, ip=None, gateway='auto'):
-    """Hand the whole restore to the operator's external coding tool (it writes the saved .ncd back).
-    Raises InstallerError on failure. ncd_path is the backup's .ncd folder (or file)."""
-    import coding_external as ce
+BackupIdentity = namedtuple('BackupIdentity', 'protocol cafds signatures')
+
+
+def checked_backup(path, vin, original=None):
+    """Check both content and identity. Pin the files throughout one setup run."""
+    import coding_backup as cb
     try:
-        ce.restore(ncd_path, vin=vin, ip=ip, gateway=gateway, backup_json=backup_json, log=log)
-    except ce.CodingToolError as e:
-        raise InstallerError('The external coding tool did not restore the coding: %s\nFinish it with that '
-                             'tool or Autel / E-Sys from the saved .ncd before relying on the car.' % e)
+        snapshot = cb.load_backup(path)
+        protocol = cb.check_flash_backup(path, vin or snapshot.get('vin'))
+        cafds = cb._backup_cafds(snapshot)
+        signatures = []
+        for file in [path] + cb.ncd_files(path):
+            digest = hashlib.sha256()
+            with open(file, 'rb') as stream:
+                for chunk in iter(lambda: stream.read(65536), b''):
+                    digest.update(chunk)
+            signatures.append((os.path.basename(file), digest.digest()))
+    except (cb.CodingError, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as e:
+        raise InstallerError('Cannot verify the coding backup. %s' % e) from e
+    identity = BackupIdentity(protocol, frozenset(cafds), tuple(signatures))
+    if original is not None and identity != original:
+        raise InstallerError('The original backup changed during setup. Check your independent copy.')
+    return identity
+
+
+def do_restore_coding_external(log, backup_json, vin=None, ip=None, gateway='auto', original=None):
+    """Give the operator's tool private working copies, never the original backup."""
+    import coding_backup as cb
+    import coding_external as ce
+    original = checked_backup(backup_json, vin, original)
+    try:
+        with tempfile.TemporaryDirectory(prefix='bimmhacks-restore-') as staging:
+            manifest = shutil.copyfile(backup_json, os.path.join(staging, os.path.basename(backup_json)))
+            folder = os.path.splitext(manifest)[0] + '.ncd'
+            os.mkdir(folder)
+            for path in cb.ncd_files(backup_json):
+                shutil.copyfile(path, os.path.join(folder, os.path.basename(path)))
+            checked_backup(manifest, vin, original)
+            ce.restore(folder, vin=vin, ip=ip, gateway=gateway, backup_json=manifest, log=log)
+    except (OSError, ce.CodingToolError) as e:
+        raise InstallerError('External restore could not be confirmed. Keep the original backup. %s' % e) from e
 
 
 def do_backup_coding_external(log, backup_json, vin=None, ip=None, gateway='auto'):
-    """Fallback when the keyless 0x22 read got versions-only: have the external tool capture the real .ncd
-    into the backup's .ncd folder and mark the record. -> the .ncd path. Raises InstallerError on failure."""
+    """Preserve the original snapshot and publish the external capture separately."""
+    import coding_backup as cb
     import coding_external as ce
-    ncd_dir = backup_json[:-5] + '.ncd'
-    os.makedirs(ncd_dir, exist_ok=True)
-    ncd_out = os.path.join(ncd_dir, 'coding-external-%s.ncd' % (vin or 'UNKNOWN'))
+    base = os.path.splitext(backup_json)[0] + '-external'
+    manifest, folder = base + '.json', base + '.ncd'
     try:
-        ce.backup(vin=vin, ip=ip, ncd_out=ncd_out, gateway=gateway, log=log)
-    except ce.CodingToolError as e:
-        raise InstallerError('The external coding tool could not back up the coding: %s' % e)
-    try:
-        with open(backup_json, encoding='utf-8') as f:
-            o = json.load(f)
-        o['ncd_captured'] = True
-        o['ncd_protocol'] = 'external'
-        with open(backup_json, 'w', encoding='utf-8') as f:
-            json.dump(o, f, indent=2)
-    except (OSError, ValueError) as e:
-        raise InstallerError('The external tool wrote the .ncd but the backup record could not be updated: %s' % e)
-    return ncd_out
+        snap = cb.load_backup(backup_json)
+        if not cb.VIN_RE.fullmatch(vin or '') or snap.get('vin') != vin:
+            raise InstallerError('External capture needs a matching vehicle VIN.')
+        os.mkdir(folder)
+        name = 'coding-external-%s.ncd' % vin
+        ce.backup(vin=vin, ip=ip, ncd_out=os.path.join(folder, name), gateway=gateway, log=log)
+        snap.update(ncd_captured=True, ncd_protocol='external', ncd_files=[name])
+        with open(manifest, 'x', encoding='utf-8') as stream:
+            json.dump(snap, stream, indent=2)
+    except (cb.CodingError, ce.CodingToolError, OSError, ValueError) as e:
+        raise InstallerError('External backup could not be saved. The original snapshot was kept. %s' % e) from e
+    log('External backup saved separately: ' + manifest)
+    return manifest
 
 
 def incomplete_restore_message(dry_run):
@@ -1375,7 +1407,7 @@ def one_click_summary(results):
                      for k, st, note in results)
 
 
-def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
+def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None, original_backup=None):
     """One-click: back up coding -> flash + enable SSH -> restore coding -> restart -> App Store, in order.
     steps: the subset of ONE_CLICK_STEPS to run (the backup always runs before a flash). Stops at the
     first failure and says exactly what is done and what is left. -> Done(summary).
@@ -1384,16 +1416,20 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
     do_root (backup gate, head-unit mismatch guard, VIN check), and the restore only writes coding this
     tool read from this car (CAFD versions + VIN must match)."""
     steps = set(steps or ())
-    if 'flash' in steps:
+    if original_backup and ('flash' in steps or 'restore' not in steps):
+        raise InstallerError('Select an original backup only for recovery without a flash.')
+    if steps.intersection(('flash', 'restore', 'store')):
         steps.add('backup')
     if not steps:
         raise InstallerError('Tick at least one step.')
-    if ('flash' in steps or 'restore' in steps) and not (vin and re.match(r'^[A-HJ-NPR-Z0-9]{17}$', vin.upper())):
+    vin = (vin or '').strip().upper()
+    if steps != {'backup'} and not re.fullmatch(r'[A-HJ-NPR-Z0-9]{17}', vin):
         raise InstallerError('A valid 17-character VIN is needed. Click "Identify car" (or type it in).')
     if 'flash' in steps and not arch:
         raise InstallerError('Pick the head unit first: click "Identify car", or choose id7 / id8-bdc3 / id8-bcp.')
     results = [(k, 'not run', '') for k in ONE_CLICK_STEPS]
-    state = {'backup_json': None, 'ncd': False, 'protocol': None, 'key': None, 'ip': None}
+    state = {'key': None, 'ip': None}
+    original = checked_backup(original_backup, vin) if original_backup else None
     planned_restore = None
     awaiting_verify = False
 
@@ -1426,36 +1462,26 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
         except InstallerError as e:
             stop('backup', e)
         bj = os.path.splitext(txt)[0] + '.json'
-        state['backup_json'] = bj if bj and os.path.isfile(bj) else None
-        if state['backup_json']:
-            cap, proto = _backup_ncd_state(state['backup_json'])
-            state['ncd'] = cap and proto == 'confirmed'
-            state['protocol'] = proto if cap else None
-            # fallback: the keyless 0x22 read got versions-only, but the operator's external tool can
-            # capture the real .ncd - use it so the coding is still restorable (by that tool)
-            if not state['ncd'] and coding_tool_available('backup'):
-                log('Coding was not handed over to the keyless read - asking the external coding tool for it ...')
-                try:
-                    do_backup_coding_external(log, state['backup_json'], vin=vin, ip=state.get('ip'), gateway=gateway)
-                    state['protocol'] = 'external'
-                except InstallerError as e:
-                    log('The external coding tool could not capture it either: %s' % str(e).split('\n')[0])
-        status = saved_backup_status(bj, vin)
-        if status in ('full', 'external'):
-            note = 'NCD checked' if status == 'full' else 'external NCD checked'
-            mark('backup', 'done', '%s (%s)' % (note, os.path.basename(bj)))
+        if os.path.isfile(bj) and not _backup_ncd_state(bj)[0] and coding_tool_available('backup'):
+            log('Asking the configured tool to capture a separate NCD ...')
+            try:
+                bj = do_backup_coding_external(log, bj, vin=vin, gateway=gateway)
+            except InstallerError as e:
+                log(str(e))
+        try:
+            current = checked_backup(bj, vin)
+        except InstallerError as e:
+            if steps != {'backup'}:
+                stop('backup', e)
+            mark('backup', 'manual', 'Snapshot only. No complete NCD verified. %s' % e)
         else:
-            mark('backup', 'manual', 'Snapshot only (%s). No complete NCD verified.' % status)
+            protocol = current.protocol
+            note = 'NCD checked' if protocol == 'confirmed' else 'external NCD checked'
+            mark('backup', 'done', '%s (%s)' % (note, os.path.basename(bj)))
+            if 'flash' in steps:
+                original_backup, original = bj, current
 
     if 'flash' in steps:
-        from coding_backup import CodingError, check_flash_backup
-
-        try:
-            if not state['backup_json']:
-                raise CodingError('No new coding backup was saved.')
-            protocol = check_flash_backup(state['backup_json'], vin)
-        except (CodingError, OSError, ValueError, TypeError, KeyError, AttributeError) as e:
-            stop('backup', e)
         if 'restore' in steps:
             planned_restore = coding_mode(protocol)
             if planned_restore == 'manual':
@@ -1475,18 +1501,26 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
     if 'restore' in steps:
         log('')
         log('== 3/4  Restore coding')
-        bj = state['backup_json'] if 'backup' in steps else latest_coding_backup(vin=vin)
-        cap, proto = _backup_ncd_state(bj) if bj else (False, None)
-        ncd_any = cap and proto in ('confirmed', 'external')
-        ncd_dir = (bj[:-5] + '.ncd') if bj else None
-        mode = coding_mode(proto) if ncd_any else 'manual'
+        # A new snapshot of an already changed car cannot prove recovery.
+        bj = original_backup
+        mode = 'manual'
+        if bj:
+            try:
+                source = checked_backup(bj, vin, original)
+                if source.cafds != current.cafds:
+                    raise InstallerError('The selected original and current CAFD versions differ. '
+                                         'Ask a service provider to confirm the correct versions.')
+            except InstallerError as e:
+                stop('restore', e)
+            mode = coding_mode(source.protocol)
+            log('Original recovery backup: ' + bj)
         if planned_restore and mode != planned_restore:
             stop('restore', InstallerError('Restore configuration or backup changed during setup. '
                                             'Check the saved backup before proceeding.'))
         if mode == 'external':
             # FULL HANDOFF: the operator's external tool writes the coding back; one-click just waits
             try:
-                do_restore_coding_external(log, bj, ncd_dir, vin=vin, ip=state['ip'], gateway=gateway)
+                do_restore_coding_external(log, bj, vin=vin, ip=state['ip'], gateway=gateway, original=original)
             except InstallerError as e:
                 stop('restore', e)
             mark('restore', 'manual', 'the external tool reported success. Verify the coding and CAFD '
@@ -1508,7 +1542,8 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
                      'Run Verify coding after the head unit restarts.')
             else:
                 stop('restore', InstallerError('The restore returned no confirmed result. Check the saved coding.'))
-        elif bj and ncd_any:
+        elif bj:
+            ncd_dir = os.path.splitext(bj)[0] + '.ncd'
             mark('restore', 'manual', 'coding saved as .ncd (%s). Restore it with E-Sys and verify the coding '
                  'before running the App Store step.' % os.path.basename(ncd_dir))
             log('Your pre-flash coding is saved here:')
@@ -1517,9 +1552,8 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
                 'has no CAFD, a service operator must restore the matching CAFD first.')
             log('Verify the coding and fully power-cycle the head unit before installing the App Store.')
         else:
-            mark('restore', 'manual', 'no coding data captured. Use an existing backup or arrange service recovery.')
-            log('Without a saved .ncd, E-Sys vehicle-order coding (code by FA) can rebuild the factory coding. '
-                'Custom pre-flash values require a complete backup.')
+            mark('restore', 'manual', 'Select the original pre-change backup or supply --backup. '
+                 'The new backup was saved separately. Nothing was restored.')
 
     if 'store' in steps:
         log('')
@@ -1551,9 +1585,11 @@ def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None):
                     log('Restarting the head unit so it picks up the restored coding ...')
                     do_restart_head_unit(ip, key, log=log)
                     log('Verifying the saved coding and CAFD versions after restart ...')
+                    checked_backup(bj, vin, original)
                     if not do_verify_coding(log, bj, gateway=gateway, arch=arch or 'id7'):
                         raise InstallerError('Coding recovery could not be verified after restart. '
                                              'Check the activity log before installing the App Store.')
+                    checked_backup(bj, vin, original)
                 except InstallerError as e:
                     stop('restore', e)
                 mark('restore', 'done', os.path.basename(bj) + ' (verified after restart)')
@@ -1615,6 +1651,8 @@ def run_gui():
     busy = {'on': False}
     buttons = []
     import backup_compare
+    import dme_services
+    import obd_reports
     from desktop_ui import (ACCENT, BG, CHIP_BG, DANGER, GOOD, GOOD_SOFT, INK, MONO, MUTED,
                             PANEL, WARN, WARN_SOFT, Workspace, card, font, theme, two_up, wrapped)
 
@@ -1742,12 +1780,12 @@ def run_gui():
     pages, tabs, headings = [], [], []
 
     def show(i):
-        if pages[i] in (support, p3, comparison):
+        if pages[i] in (support, p3, comparison, reports, dme):
             conn.pack_forget()
         elif not conn.winfo_manager():
             conn.pack(before=content, fill='x', pady=(0, 14))
         # Keep the activity log (including any earlier VIN or local paths) off the help screen.
-        if pages[i] in (support, comparison):
+        if pages[i] in (support, comparison, reports, dme):
             act.pack_forget()
         elif not act.winfo_manager():
             act.pack(before=foot, fill='x', pady=(0, 14))
@@ -1902,7 +1940,7 @@ def run_gui():
         elif flash:
             text = 'Flashing erases coding and BMW Digital Key pairings. Keep a verified backup and a charger connected.'
         elif restore:
-            text = 'The car must authorize the restore. Verify coding again after restart.'
+            text = 'Select the original backup in the list. A new backup will be saved separately before recovery.'
         else:
             text = 'Keep the ENET cable connected until the backup finishes.'
         setup_note.set(text)
@@ -1921,10 +1959,19 @@ def run_gui():
         # Never check Store prerequisites for a run that can only save a backup.
         # Pin the approved steps before starting the worker, even if settings change.
         blocked = None
+        original_backup = None
         node = ssh = None
         if 'restore' in steps and not coding_write_ready():
             blocked = 'Automatic restore is unavailable. The bundled signer supports simulation only.'
-        elif 'store' in steps:
+        elif 'restore' in steps and 'flash' not in steps:
+            selected = picked()
+            if not selected:
+                return
+            original_backup = selected['path']
+            if saved_backup_status(original_backup, vin) not in ('full', 'external'):
+                messagebox.showerror('Restore coding', 'Select a complete original backup for this VIN.')
+                return
+        if not blocked and 'store' in steps:
             try:
                 node, ssh = need_node(), need_ssh()
             except InstallerError as error:
@@ -1937,6 +1984,7 @@ def run_gui():
                                           'and choose Verify.' % (blocked, vin)):
                 return
             steps = ['backup']
+            original_backup = None
         else:
             if 'flash' in steps and not arch:
                 messagebox.showwarning('One-click', 'Identify the car first (or pick the Head unit above). There is '
@@ -1950,6 +1998,9 @@ def run_gui():
                 if arch.startswith('id8'):
                     lines.append('id8: bdc3 = M2/M3/M4/X3M/X4M, bcp = X7 LCI / XM / U-chassis. Is %s right?' % arch)
             if 'restore' in steps:
+                if original_backup:
+                    lines.append('Restore from the selected original?\n' + os.path.basename(original_backup))
+                    lines.append('A separate backup of the current coding will be saved first.')
                 lines.append('Restore is configured. Vehicle authorization and CAFD recovery are unverified.')
             lines.append('Wired ENET, ignition on, battery charger on. Run now?')
             if not messagebox.askokcancel('Run all', '\n'.join(lines)):
@@ -1959,7 +2010,7 @@ def run_gui():
             try:
                 if blocked:
                     log('Backup only. ' + blocked)
-                result = do_full_setup(log, vin, arch, steps, node=node, ssh=ssh)
+                result = do_full_setup(log, vin, arch, steps, node=node, ssh=ssh, original_backup=original_backup)
                 if blocked:
                     return NeedsAttention('Backup only. ' + blocked + '\n\n' + str(result))
                 return result
@@ -1974,7 +2025,7 @@ def run_gui():
     # ---- right: every backup, every car, in one list ------------------------------------------------
     b0 = card(r0c)
     title(b0, 'Backup & restore')
-    para(b0, 'Already restored manually? Select the original backup and choose Verify to compare coding and CAFD versions without writing to the car.')
+    para(b0, 'Select the original backup for recovery without a flash. After restart, choose Verify to check saved coding and CAFD versions. A checked NCD confirms the backup only.')
     table = tk.Frame(b0, bg=PANEL)
     table.pack(fill='x', padx=18, pady=(12, 6))
     bt = ttk.Treeview(table, columns=('vin', 'taken', 'data'), show='headings', height=5, selectmode='browse')
@@ -2105,6 +2156,7 @@ def run_gui():
             return
         current_vin = vin
         clear_comparison()
+        clear_reports()
         backup_done.set(False)
         arch_var.set('')
         car_line.set('Car not identified yet.')
@@ -2421,6 +2473,15 @@ def run_gui():
     orr3 = row(c2b, pady=(0, 12))
     button(orr3, 'How to publish an app', lambda: _open_path(APP_GUIDE))
 
+    # Offline reports and public BMW service information
+    reports = section('OBD Reports', 'OFFLINE  ·  READ ONLY', 'Compare diagnostic reports',
+                      'Open a saved JSON scan or a Bimmhacks backup with fault codes. Files stay on this computer.')
+    clear_reports = obd_reports.report_panel(reports, vin_var.get)
+
+    dme = section('DME Services', 'BMW SERVICE INFORMATION', 'DME services',
+                  'Find the BMW service portal and factory programming tools for your region and vehicle.')
+    dme_services.service_panel(dme, _open_url)
+
     # ======================================================= 3. Credits
     p3 = section('Credits', 'BIMMHACKS', 'Credits and licenses',
                  'Bimmhacks is developed by Mr. Wali with contributions from the BMW community.')
@@ -2598,7 +2659,7 @@ def main(argv=None):
                          '(036.xxx software = id8); optional for reads. There is no id7 default for flashing.')
     ap.add_argument('--gateway', default='auto', help="ENET gateway address, or 'auto' (default)")
     ap.add_argument('--out', help='backup-coding / pid-capture: folder to write into')
-    ap.add_argument('--backup', help='verify-coding / restore-coding / inspect-ncd: coding backup .json')
+    ap.add_argument('--backup', help='Original .json for verify-coding, restore-coding, inspect-ncd or full-setup --no-flash')
     ap.add_argument('--ncd', help='inspect-ncd: coding data file to inspect offline')
     ap.add_argument('--capture', help='pid-capture: a Wireshark .pcap/.pcapng of the ENET link, or a root-tool log')
     ap.add_argument('--confirm-backup', action='store_true',
@@ -2649,6 +2710,8 @@ def main(argv=None):
                 log('%-17s  %s  %-8s  %s' % (b['vin'], backup_when(b['taken']), b['data'], b['path']))
             return
         if a.action == 'full-setup':
+            if a.dry_run:
+                raise InstallerError('Use restore-coding --dry-run to check a backup without writing.')
             steps = ['backup'] + [k for k, off in (('flash', a.no_flash), ('restore', a.no_restore),
                                                    ('store', a.no_store)) if not off]
             if 'flash' in steps and not a.yes_flash:
@@ -2665,7 +2728,9 @@ def main(argv=None):
                                              'X3M/X4M) or --arch id8-bcp (X7 LCI / XM / U-chassis) - the variant '
                                              'cannot be read from the car.' % level)
                     arch = pick
-            r = do_full_setup(log, vin, arch, steps, gateway=a.gateway)
+            if a.backup and 'restore' in steps and not a.confirm_restore:
+                raise InstallerError('Review the original backup and use --confirm-restore for an authorized restore.')
+            r = do_full_setup(log, vin, arch, steps, gateway=a.gateway, original_backup=a.backup)
             log(str(r))
             if isinstance(r, NeedsAttention):
                 sys.exit(3)

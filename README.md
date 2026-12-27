@@ -1,6 +1,8 @@
 # Bimmhacks for BMW iDrive 7 & 8
 
-**Desktop v1.32.1** includes **Compare files** and **Remote Assistance** in the main window.
+**Desktop v1.33.0-preview.2** adds recovery checks, **OBD Reports** and **DME Services** to the main window.
+This preview builds on 1.32.1. The OBD viewer was rebuilt from the handoff. Compatibility with the unpublished 1.33.0-preview has not been verified.
+Bimmhacks remains free. The [BMW service guide](docs/DME-SERVICES.md) explains official programming coverage and fees. No DME unlock or new native coding write is included.
 Look for the version beside the Bimmhacks logo. If you see the older interface, check which folder
 your shortcut opens. An earlier download stays at its original version.
 
@@ -66,18 +68,26 @@ gates. Build and use: [docs/POCKET.md](docs/POCKET.md) (`installer/pocket_server
 <td width="50%"><img src="installer/screenshots/06-compare-files.png" alt="Compare files"><br><sub><b>Compare files.</b> Check a pair of NCD exports from the same module or compare two other files byte for byte. Both files stay on your computer.</sub></td>
 <td width="50%"><img src="installer/screenshots/05-remote-assistance.png" alt="Get help from your technician"><br><sub><b>Remote Assistance.</b> Open the Windows guide or share a checklist with your technician. The portal keeps your VIN, files and activity log private.</sub></td>
 </tr>
+<tr>
+<td width="50%"><img src="installer/screenshots/07-obd-reports.png" alt="Example JSON report comparison"><br><sub><b>OBD Reports.</b> Compare saved fault codes for one VIN offline.</sub></td>
+<td width="50%"><img src="installer/screenshots/08-dme-services.png" alt="BMW factory service information"><br><sub><b>DME Services.</b> Check factory service options by region and vehicle series.</sub></td>
+</tr>
 </table>
 
-The desktop installer has six tabs. On smaller screens, the cards stack and the navigation stays visible while you scroll.
+The desktop installer has eight tabs. On smaller screens, the cards stack and the navigation stays visible while you scroll.
 
 - **One-click.** **Identify car** (read-only) fills the VIN and the head unit from one status read. Tick what
-  to do and choose **Run all**. The installer attempts a new backup before any selected flash, coding restore
+  to do and choose **Run all**. The installer requires a new checked backup before a flash, coding restore
   or App Store installation. It uses the same checks as the individual actions
   (backup gate, head-unit mismatch refusal, CAFD+VIN match on restore). It stops at the first problem and
   lists what is done and what is left. A flash requires a new, intact `.ncd` for the selected VIN. Automatic
   coding restore needs an authorized signer or compatible coding tool. **The bundled signer is for
   simulation only.** If automatic restore is unavailable or a required Store program is missing,
   the desktop app offers **Back up only?** before starting. A backup-only run skips all vehicle changes.
+  With Flash off and Restore on, select the original backup in the list. The new backup preserves the
+  current state separately. One-click refuses incomplete NCD sets, mismatched VINs or CAFD versions and
+  changes to the original during recovery. The CLI requires `--backup <original.json> --confirm-restore`
+  for this recovery path. Without an original it leaves restore pending.
   To check a manual recovery, select the original backup and choose **Verify**. One-click marks native restore complete only after
   checking the coding and CAFD versions after restart. Manual verification remains pending when the Store
   step is omitted or an external tool handles restore. The CLI returns 3 when manual steps remain. The

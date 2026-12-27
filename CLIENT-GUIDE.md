@@ -1,7 +1,6 @@
 # Bimmhacks MGU: Client Guide (iDrive 7 & 8)
 
-Look for **v1.32.1** beside the Bimmhacks logo. **Compare files** and **Remote Assistance** are
-part of this desktop app. You can skip the separate Recovery download and its patch.
+Look for **v1.33.0-preview.2** beside the Bimmhacks logo. This is a desktop preview. The bundled simulation cannot authorize vehicle writes. Use a qualified workshop for recovery if the car cannot be verified.
 
 Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
 
@@ -12,10 +11,33 @@ Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
 3. An **on-car App Store** — once it is installed, you browse, install and update every app from the
    car's own screen (RideTube, cluster/HUD maps, IterioDev's car-apps, and your own repo).
 
-The desktop installer has six tabs. **One-click**, **Root access** and **App Store** share the
+The desktop installer has eight tabs. **One-click**, **Root access** and **App Store** share the
 **Vehicle details** panel. Check the VIN and head unit before each job. Changing the VIN clears the
 backup confirmation and any files selected for comparison. Scroll down to see the **Activity log**. **Credits** lists the contributors.
-**Compare files** and **Remote Assistance** hide vehicle details and the log.
+**Compare files**, **Remote Assistance**, **DME Services** and **OBD Reports** hide the connection panel and log.
+
+## DME Services
+
+Choose the country group and vehicle series to see the relevant BMW service information. BMW TIS and AOS charge for programming access. Bimmhacks stays free. This page cannot check or change the DME lock state. See [licensing, coverage and published fees](docs/DME-SERVICES.md).
+
+## OBD Reports
+
+Open the earlier JSON report, then an optional later report from the same VIN. The viewer checks VIN format and matches both reports to the VIN in **Vehicle details** when entered. It does not validate vehicle ownership or a market-specific VIN check digit. Changing the VIN clears the selections. Reports stay local.
+
+The table shows new codes, codes in both reports and codes only in the first. Absence in a later scan cannot confirm a repair. The viewer accepts Bimmhacks JSON snapshots containing a VIN and fault list, or UTF-8 JSON up to 4 MiB in this format.
+
+```json
+{
+  "vin": "WBA12345678901234",
+  "engine": "B58",
+  "chassis": "G20",
+  "generation": "G",
+  "prg": "Demo",
+  "dtcs": ["P0301", "P0171"]
+}
+```
+
+Vehicle details can also be nested under `vehicle`. Only the VIN and one fault list are required. Use `dtcs`, `fault_codes` or `faults` at the top level with up to 5,000 code strings or objects containing `code`. An empty list means no codes were reported. Missing data cannot establish that result.
 
 > Flashing app and installer developed by **Mr. Wali**. Root tool and Store are open source — see the
 > **Credits** tab.
@@ -60,6 +82,13 @@ Closing Bimmhacks or letting the portal time out leaves those apps running.
 
 ## One-click (everything in one place)
 
+**Recovering from a previous run?** Keep an independent copy of the original JSON, TXT report and matching NCD folder together. The JSON records the CAFD identifiers and versions. It does not contain BMW’s CAFD definition files. Keep any original files from your service tool separately.
+
+1. Check the VIN. Clear **Flash and enable SSH** and select **Restore saved coding**.
+2. Select the complete **pre-change** backup under **Backup & restore**. Confirm the filename in **Run all**. An authorized tool or signer is required. The desktop offers backup only if automatic restore is unavailable.
+3. One-click saves a separate backup of the current coding. An incomplete current capture, missing CAFD, different version or wrong VIN blocks changes. Keep both sets of files and contact an authorized workshop if recovery is blocked. A new snapshot cannot recreate lost custom coding.
+4. **NCD checked** confirms only the local backup. After a restart, verify the original coding and CAFD versions. The Store stays on hold if a restore is pending. With an external tool, check the vehicle in that tool after restart. Its success message alone never completes One-click recovery.
+
 **Already restored the car manually?** After the head unit restarts, select the original
 Bimmhacks backup from before the change and choose **Verify**. This read-only check compares
 the VIN, coding values and CAFD versions. **Run all** starts a new backup of the current car.
@@ -87,12 +116,13 @@ Store steps for that run. A snapshot warning means it could not verify a complet
 4. **Run all**, read the summary dialog, confirm. It runs in order and **stops at the first problem**. After a
    successful restore and verification, the summary looks like this.
    ```
-   DONE    Back up coding - coding data captured
+   DONE    Back up coding - NCD checked (coding-backup-….json)
    DONE    Flash + enable SSH - root SSH on at 169.254.26.51
    DONE    Restore coding - coding-backup-….json (verified after restart)
    DONE    Install App Store - open Apps > Store on the car
    ```
-   One-click checks that the new backup has an intact `.ncd` for the selected VIN before allowing the flash.
+   One-click checks the VIN, CAFD versions, NCD record counts and saved coding data before vehicle changes.
+   If a single native export covers only one of several recorded CAFDs, the files remain available for review and changes stop.
    If only version information or JSON coding bytes were saved, the summary stops at **Back up coding**.
    With both Flash and Restore selected, One-click also checks for a compatible restore configuration.
    It rejects the bundled examples and missing executables. This check runs offline. It cannot prove that
@@ -111,7 +141,7 @@ Choose **Refresh** after moving or changing files. The **Data** column describes
 | Data | What it means |
 | --- | --- |
 | full | The local NCD matches the saved coding bytes and CAFD. Vehicle authorization is still required. |
-| external | An external NCD matches a recorded CAFD. Check it with the original tool. |
+| external | An external export covers the recorded CAFDs. Confirm its contents with the original tool. |
 | JSON only | The coding bytes were saved without an NCD export. |
 | info | The snapshot includes version information only. |
 | Check VIN | The backup has no valid vehicle identifier. |

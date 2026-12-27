@@ -4,7 +4,7 @@
     xvfb-run -a -s "-screen 0 1200x1320x24" python3 installer/tests/desktop_shots.py
 
 Needs Tk (python3-tk), Xvfb and ImageMagick (`import`; `convert`/`montage` optional). Nothing else -
-it captures all six tabs as they open (static views), so there is no car, no network and no Store
+it captures all eight tabs as they open (static views), so there is no car, no network and no Store
 checkout to set up. Writes installer/screenshots/NN-name.png + a one-page overview, and refreshes
 installer/screenshot.png (the README's picture). Only you see the result.
 """
@@ -20,14 +20,17 @@ SCREENS = [
     ('Compare files', '06-compare-files'),
     ('Root access', '02-root-access'),
     ('App Store', '03-app-store'),
+    ('OBD Reports', '07-obd-reports'),
+    ('DME Services', '08-dme-services'),
     ('Credits', '04-credits'),
     ('Remote Assistance', '05-remote-assistance'),
 ]
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(REPO, 'installer'))
 sys.path.insert(0, os.path.join(REPO, 'tools', 'idrive7-8-ssh-root'))
+from unittest.mock import patch
 import coding_backup as cb
 import bimmhacks_installer as bi  # noqa: E402
-from tkinter import messagebox    # noqa: E402
+from tkinter import filedialog, messagebox    # noqa: E402
 
 VIN = 'WBA5R1C0XLFJ12345'
 demo = os.environ.get('DEMO_DIR') or os.path.join(tempfile.gettempdir(), 'bimmhacks')
@@ -98,6 +101,17 @@ def mainloop(root, *a):
             root, lambda c: isinstance(c, tk.Label) and c.cget('cursor') == 'hand2')}
         for label, name in SCREENS:
             tabs[label].event_generate('<Button-1>')
+            if label == 'OBD Reports':
+                paths = []
+                for day, codes in (('01', ['P0301', 'P0302']), ('08', ['P0301', 'P0171'])):
+                    path = os.path.join(demo, 'Example scan - April ' + day + '.json')
+                    with open(path, 'w', encoding='utf-8') as stream:
+                        json.dump(dict(vin=VIN, engine='B58', chassis='G20', generation='G',
+                                       prg='Demo', dtcs=codes), stream)
+                    paths.append(path)
+                with patch.object(filedialog, 'askopenfilename', side_effect=paths):
+                    for label in ('Open first report…', 'Open second report…'):
+                        all_of(root, lambda w: w.cget('text') == label)[0].invoke()
             shot(name)
         print('shots:', len(shots))
         root.destroy()
@@ -123,7 +137,7 @@ def finish():
     tiles = [name + '.png' for _, name in SCREENS]
     if shutil.which('montage') and all(t in names for t in tiles):
         paths = [os.path.join(OUT, t) for t in tiles]
-        subprocess.run(['montage'] + paths + ['-tile', '2x3', '-geometry',
+        subprocess.run(['montage'] + paths + ['-tile', '2x4', '-geometry',
                        '680x730+8+8', '-background', '#dae2ee', sheet], check=True)
         if shutil.which('convert'):
             subprocess.run(['convert', sheet, '-depth', '8', '-colors', '256', '-define',

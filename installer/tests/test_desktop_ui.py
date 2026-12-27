@@ -1,5 +1,6 @@
 """Offline Tk integration tests. Run on a desktop or under xvfb-run."""
 import io
+import json
 import os
 import sys
 import tempfile
@@ -191,13 +192,54 @@ class Desktop(unittest.TestCase):
                 vehicle.assert_not_called()
         self.open_window(check)
 
+    @patch.object(app, '_open_url')
+    def test_dme_uses_only_public_links_and_never_sends_the_vin(self, launch):
+        def check():
+            self.vin.insert(0, 'WBA12345678901234')
+            with patch.object(app, '_run_coding') as vehicle:
+                self.tab(5)
+                launch.assert_not_called()
+                self.control('Open BMW TIS').invoke()
+                launch.assert_called_once_with('https://bmwtechinfo.bmwgroup.com/tisUI/')
+                region = next(w for w in widgets(self.root) if isinstance(w, ttk.Combobox) and w.winfo_viewable())
+                region.current(1)
+                region.event_generate('<<ComboboxSelected>>')
+                self.root.update()
+                self.control('Check prices').invoke()
+                launch.assert_called_with('https://aos.bmwgroup.com/price-list')
+                self.control('Open BMW AOS').invoke()
+                launch.assert_called_with('https://aos.bmwgroup.com/')
+                vehicle.assert_not_called()
+        self.open_window(check)
+
+    def test_report_comparison_resets_on_vin_change(self):
+        def check():
+            self.tab(4)
+            files = []
+            for k, faults in enumerate([['P0301', 'P0302'], ['P0302', 'P0303']]):
+                path = Path(app.CODING_BACKUP_DIR, '%d.json' % k)
+                path.write_text(json.dumps({'vin': 'WBA12345678901234', 'dtcs': faults}))
+                files.append(str(path))
+            with patch.object(filedialog, 'askopenfilename', side_effect=files), \
+                    patch.object(app, '_run_coding') as vehicle:
+                self.control('Open first report…').invoke()
+                self.control('Open second report…').invoke()
+                table = next(w for w in widgets(self.root) if isinstance(w, ttk.Treeview) and w.winfo_viewable())
+                self.assertEqual([table.set(k, 'status') for k in table.get_children()], ['New', 'In both', 'Only in first'])
+                self.tab(0)
+                self.vin.insert(0, 'WBA12345678901235')
+                self.assertFalse(table.get_children())
+                self.assertTrue(self.control('Open second report…').instate(['disabled']))
+                vehicle.assert_not_called()
+        self.open_window(check)
+
     def test_help_navigation_and_privacy(self):
         def tour():
             self.assertIn('v' + app.VERSION, self.root.title())
             self.assertTrue(any(isinstance(w, tk.Label) and w['text'] == 'v' + app.VERSION
                                 for w in widgets(self.root)))
             self.assertEqual([t['text'] for t in self.tabs], [
-                'One-click', 'Compare files', 'Root access', 'App Store', 'Credits', 'Remote Assistance'])
+                'One-click', 'Compare files', 'Root access', 'App Store', 'OBD Reports', 'DME Services', 'Credits', 'Remote Assistance'])
             self.control('Get help from a technician').invoke()
             self.root.update()
             self.assertFalse(self.vin.winfo_viewable())
