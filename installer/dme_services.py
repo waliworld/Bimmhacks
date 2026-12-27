@@ -31,7 +31,7 @@ SERIES = {
 def service_panel(page, open_url):
     import tkinter as tk
     from tkinter import messagebox, ttk
-    from desktop_ui import ACCENT, BG, CHIP_BG, INK, PANEL, card, font, two_up, wrapped
+    from desktop_ui import ACCENT, BG, CHIP_BG, INK, PANEL, card, font, two_up, wrap_to_width, wrapped
 
     def visit(url):
         if not open_url(url):
@@ -57,7 +57,7 @@ def service_panel(page, open_url):
     rate = tk.Label(offer, bg=CHIP_BG, fg=ACCENT, anchor='w', justify='left', font=font(10, 'bold'),
                     padx=12, pady=10, wraplength=280)
     rate.pack(fill='x', padx=18, pady=(12, 4))
-    rate.bind('<Configure>', lambda event: rate.configure(wraplength=max(50, event.width - 26)))
+    wrap_to_width(rate, 26)
     wrapped(offer, 'BMW access fees only. Check prices and eligibility before paying. Bimmhacks is free.',
             'Small.TLabel')
     actions = tk.Frame(offer, bg=PANEL)

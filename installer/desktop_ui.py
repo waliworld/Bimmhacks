@@ -138,10 +138,23 @@ def two_up(page, weights=(1, 1)):
     return left, right
 
 
+def wrap_to_width(label, inset=4):
+    """Wrap to allocated space without letting the last line resize its column."""
+    # A natural-width label passes its new line length back to the grid. At some
+    # font sizes this toggles a pair of column widths forever during Tk startup.
+    label.configure(width=1)
+
+    def reflow(event):
+        length = max(50, event.width - inset)
+        if label.winfo_pixels(label.cget('wraplength') or 0) != length:
+            label.configure(wraplength=length)
+    label.bind('<Configure>', reflow, add='+')
+
+
 def wrapped(parent, text='', style='Muted.TLabel', padx=18, pady=(3, 3), **kwargs):
     label = ttk.Label(parent, text=text, style=style, justify='left', anchor='w', wraplength=320, **kwargs)
     label.pack(fill='x', padx=padx, pady=pady)
-    label.bind('<Configure>', lambda event: label.configure(wraplength=max(50, event.width - 3)))
+    wrap_to_width(label, 3)
     return label
 
 
@@ -183,7 +196,7 @@ class Workspace:
             cells = self.strip.winfo_children()
             tabs_width = sum(w.winfo_reqwidth() for w in cells)
             columns = len(cells)
-            for count in (4, 3, 2):
+            for count in range(min(4, len(cells) - 1), 0, -1):
                 if event.width >= tabs_width + 65:
                     break
                 columns = count
@@ -200,10 +213,10 @@ class Workspace:
         self.eyebrow.pack(anchor='w', pady=(22, 2))
         self.heading = tk.Label(self.body, bg=BG, fg=INK, font=font(25, 'bold'), anchor='w', justify='left')
         self.heading.pack(fill='x')
-        self.heading.bind('<Configure>', lambda e: self.heading.configure(wraplength=max(50, e.width - 4)))
+        wrap_to_width(self.heading)
         self.description = tk.Label(self.body, bg=BG, fg=MUTED, font=font(11), justify='left', anchor='w')
         self.description.pack(fill='x', pady=(3, 19))
-        self.description.bind('<Configure>', lambda e: self.description.configure(wraplength=e.width - 4))
+        wrap_to_width(self.description)
         for event in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
             root.bind(event, self._wheel, add='+')
             # Scrolling the page should never change a head-unit choice.

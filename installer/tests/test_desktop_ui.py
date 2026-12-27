@@ -252,7 +252,7 @@ class Desktop(unittest.TestCase):
             files = []
             for k, faults in enumerate([['P0301', 'P0302'], ['P0302', 'P0303']]):
                 path = Path(app.CODING_BACKUP_DIR, '%d.json' % k)
-                path.write_text(json.dumps({'vin': 'WBA12345678901234', 'dtcs': faults}))
+                path.write_text(json.dumps({'vin': 'WBA12345678901234', 'module': 'DME', 'dtcs': faults}))
                 files.append(str(path))
             with patch.object(filedialog, 'askopenfilename', side_effect=files), \
                     patch.object(app, '_run_coding') as vehicle:
@@ -265,6 +265,81 @@ class Desktop(unittest.TestCase):
                 self.assertFalse(table.get_children())
                 self.assertTrue(self.control('Open second report…').instate(['disabled']))
                 vehicle.assert_not_called()
+        self.open_window(check)
+
+    def test_view_faults_and_failed_replacement(self):
+        vin = 'WBA12345678901234'
+        cb.write({'tool': 'bimmhacks coding backup', 'schema': cb.SCHEMA, 'vin': vin, 'arch': 'id7',
+                  'taken': '20261201T123000Z', 'cafd': [], 'dtcs': ['480A01'], 'ncd_captured': False},
+                 app.CODING_BACKUP_DIR, log=lambda _: None)
+
+        def check():
+            def visible():
+                return ' '.join(str(w.cget('text')) for w in widgets(self.root)
+                                if isinstance(w, (tk.Label, ttk.Label)) and w.winfo_viewable())
+
+            def table():
+                return next(w for w in widgets(self.root) if isinstance(w, ttk.Treeview) and w.winfo_viewable())
+
+            def codes():
+                view = table()
+                return {view.set(i, 'code') for i in view.get_children()}
+
+            self.vin.insert(0, vin)
+            table().selection_set(table().get_children()[0])
+            self.control('View faults').invoke()
+            self.root.update()
+            self.assertEqual(codes(), {'480A01'})
+            self.assertIn('MGU', visible())
+            self.assertNotIn(vin, visible())
+            self.assertFalse(self.vin.winfo_viewable())
+            self.assertFalse(self.control('Clear').winfo_viewable())
+            later = Path(app.CODING_BACKUP_DIR, vin + '.txt')
+            second = self.control('Open second report…')
+            with patch.object(filedialog, 'askopenfilename', return_value=str(later)):
+                later.write_text('Module: MGU\nVIN: %s\nDTCs: 1234AB' % vin)
+                second.invoke()
+                self.root.update()
+                self.assertEqual(codes(), {'480A01', '1234AB'})
+                self.assertNotIn(vin, visible())
+                with patch.object(messagebox, 'showerror') as error:
+                    later.write_text('Module: DME\nVIN: %s\nDTCs: P0300' % vin)
+                    second.invoke()
+                    self.assertIn('modules differ', error.call_args.args[1])
+                    self.assertEqual(codes(), {'480A01'})
+                    later.write_text('Module: MGU\nVIN: WBA12345678901235\nDTCs: P0300')
+                    second.invoke()
+                    self.assertIn('Vehicle details', error.call_args.args[1])
+                    self.assertEqual(codes(), {'480A01'})
+                    later.write_text('Module: MGU\nVIN: %s' % vin)
+                    self.control('Open first report…').invoke()
+                    self.root.update()
+                    self.assertIn('unknown', visible())
+                    self.assertTrue(second.instate(['disabled']))
+                    self.assertFalse(codes())
+                self.control('Clear reports').invoke()
+                self.root.update()
+                self.assertIn('No report selected', visible())
+        with patch.object(app, '_run_coding') as vehicle, patch.object(app, '_open_url') as browser:
+            self.open_window(check)
+            vehicle.assert_not_called()
+            browser.assert_not_called()
+
+    def test_wrap_width_is_independent_of_text_length(self):
+        def check():
+            # The former 477/478 px oscillation was caused by labels requesting a
+            # different column width after each reflow.
+            from desktop_ui import wrapped
+            frame = tk.Frame(self.root)
+            frame.place(x=0, y=0, width=478, height=220)
+            label = wrapped(frame, 'Select the original backup for recovery. ' * 6, padx=0)
+            widths = set()
+            for allocated in (477, 478, 825, 836, 477):
+                frame.place_configure(width=allocated)
+                self.root.update()
+                self.assertEqual(label.winfo_width(), allocated)
+                widths.add(label.winfo_reqwidth())
+            self.assertEqual(len(widths), 1)
         self.open_window(check)
 
     def test_help_navigation_and_privacy(self):

@@ -1,7 +1,8 @@
 # Bimmhacks for BMW iDrive 7 & 8
 
-**Desktop v1.33.0-preview.2** adds recovery checks, **OBD Reports** and **DME Services** to the main window.
-This preview builds on 1.32.1. The OBD viewer was rebuilt from the handoff. Compatibility with the unpublished 1.33.0-preview has not been verified.
+**Desktop v1.33.0-preview.3** combines the recovery checks, **OBD Reports** and **DME Services** in one window.
+This build fixes a startup freeze at some display scales. **View faults** opens the selected One-click backup.
+The [offline report viewer](CLIENT-GUIDE.md#obd-reports) compares TXT and JSON scans from the same VIN and module.
 Bimmhacks remains free. The [BMW service guide](docs/DME-SERVICES.md) explains official programming coverage and fees. No DME unlock or new native coding write is included.
 Look for the version beside the Bimmhacks logo. If you see the older interface, check which folder
 your shortcut opens. An earlier download stays at its original version.
@@ -69,7 +70,7 @@ gates. Build and use: [docs/POCKET.md](docs/POCKET.md) (`installer/pocket_server
 <td width="50%"><img src="installer/screenshots/05-remote-assistance.png" alt="Get help from your technician"><br><sub><b>Remote Assistance.</b> Open the Windows guide or share a checklist with your technician. The portal keeps your VIN, files and activity log private.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="installer/screenshots/07-obd-reports.png" alt="Example JSON report comparison"><br><sub><b>OBD Reports.</b> Compare saved fault codes for one VIN offline.</sub></td>
+<td width="50%"><img src="installer/screenshots/07-obd-reports.png" alt="Example JSON report comparison"><br><sub><b>OBD Reports.</b> Compare saved fault codes for the same vehicle and module offline.</sub></td>
 <td width="50%"><img src="installer/screenshots/08-dme-services.png" alt="BMW factory service information"><br><sub><b>DME Services.</b> Check factory service options by region and vehicle series.</sub></td>
 </tr>
 </table>
@@ -104,6 +105,9 @@ The desktop installer has eight tabs. On smaller screens, the cards stack and th
 - **App Store.** Install the on-car MGU **App Store** (its renderer and internet uplink, each explained),
   and the installer restarts the head unit for you so the Store comes up. Add **RideTube** (and your own
   repo) to it in one click — from there every app installs on the car, from the Store.
+- **OBD Reports** compares two saved scans. Select **View faults** on a One-click backup to review
+  recorded head-unit faults. The app distinguishes missing data from a scan with zero faults.
+- **DME Services** shows BMW service information by region and vehicle series.
 - **Credits** lists contributors and licenses.
 - **Remote Assistance** opens the Windows setup guide and portal links. Choose **Get help from a technician**
   on One-click to jump to this tab. See the [client guide](CLIENT-GUIDE.md#remote-assistance) for sharing and disconnecting.

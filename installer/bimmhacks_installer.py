@@ -35,7 +35,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 from collections import namedtuple
 
-VERSION = '1.33.0-preview.2'
+VERSION = '1.33.0-preview.3'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -1662,7 +1662,7 @@ def run_gui():
     import dme_services
     import obd_reports
     from desktop_ui import (ACCENT, BG, CHIP_BG, DANGER, GOOD, GOOD_SOFT, INK, MONO, MUTED,
-                            PANEL, WARN, WARN_SOFT, Workspace, card, font, theme, two_up, wrapped)
+                            PANEL, WARN, WARN_SOFT, Workspace, card, font, theme, two_up, wrap_to_width, wrapped)
 
     root = tk.Tk()
     root.title('Bimmhacks v%s  ·  BMW iDrive 7 & 8' % VERSION)
@@ -2118,6 +2118,12 @@ def run_gui():
                   'dry': 'Dry run done - nothing was written. See the activity log.',
                   'restore': 'Coding matched before reset. Run Verify coding after the head unit restarts.'}[mode])
 
+    def view_faults():
+        backup = picked()
+        if backup:
+            show(pages.index(reports))
+            open_report(backup['path'])
+
     bb1 = row(b0, pady=(6, 2))
     button(bb1, 'Verify', lambda: on_bk('verify'))
     button(bb1, 'Dry run', lambda: on_bk('dry'))
@@ -2128,6 +2134,7 @@ def run_gui():
     button(bb2, 'Compare files…', lambda: show(pages.index(comparison)))
     bb3 = row(b0, pady=(5, 14))
     button(bb3, restore_button_label(short=True), lambda: on_bk('restore'), style='Danger.TButton')
+    button(bb3, 'View faults', view_faults)
 
     comparison = section('Compare files', 'OFFLINE  ·  READ ONLY', 'Compare files', backup_compare.DESCRIPTION)
     clear_comparison = backup_compare.comparison_panel(comparison, back=lambda: show(pages.index(p0)))
@@ -2483,8 +2490,8 @@ def run_gui():
 
     # Offline reports and public BMW service information
     reports = section('OBD Reports', 'OFFLINE  ·  READ ONLY', 'Compare diagnostic reports',
-                      'Open a saved JSON scan or a Bimmhacks backup with fault codes. Files stay on this computer.')
-    clear_reports = obd_reports.report_panel(reports, vin_var.get)
+                      'Open a saved TXT or JSON scan, or review a Bimmhacks backup. Files stay on this computer.')
+    clear_reports, open_report = obd_reports.report_panel(reports, vin_var.get)
 
     dme = section('DME Services', 'BMW SERVICE INFORMATION', 'DME services',
                   'Find the BMW service portal and factory programming tools for your region and vehicle.')
@@ -2503,7 +2510,7 @@ def run_gui():
         for col, text in enumerate(credit):
             label = ttk.Label(tbl, text=text, style='Muted.TLabel' if col else 'TLabel', wraplength=280)
             label.grid(row=i, column=col, sticky='new', padx=(0, 14), pady=3)
-            label.bind('<Configure>', lambda e: e.widget.configure(wraplength=max(50, e.width - 4)))
+            wrap_to_width(label)
     para(c3, 'The apps and tools are free and open source. Charge for the install and support, credit the '
              'original authors, and tell clients the apps themselves are free. This tool installs the on-car '
              'Store and enables root; the apps come from the Store, from their authors\' own repositories.')
@@ -2573,7 +2580,7 @@ def run_gui():
     footer = tk.Label(foot, text='Bimmhacks by Mr. Wali  ·  Tools and apps by cauliflowermossgrape  ·  Store by Robert Nisipeanu & IterioDev (GPL-3.0)',
                       bg=BG, fg=MUTED, font=font(9), justify='left', anchor='w')
     footer.pack(fill='x')
-    footer.bind('<Configure>', lambda e: footer.configure(wraplength=max(50, e.width - 4)))
+    wrap_to_width(footer)
 
     chip_colors = {'neutral': (CHIP_BG, MUTED), 'good': (GOOD_SOFT, GOOD), 'warn': (WARN_SOFT, WARN)}
 

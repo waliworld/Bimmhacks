@@ -1,6 +1,6 @@
 # Bimmhacks MGU: Client Guide (iDrive 7 & 8)
 
-Look for **v1.33.0-preview.2** beside the Bimmhacks logo. This is a desktop preview. The bundled simulation cannot authorize vehicle writes. Use a qualified workshop for recovery if the car cannot be verified.
+Look for **v1.33.0-preview.3** beside the Bimmhacks logo. This is a desktop preview. The bundled simulation cannot authorize vehicle writes. Use a qualified workshop for recovery if the car cannot be verified.
 
 Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
 
@@ -22,22 +22,46 @@ Choose the country group and vehicle series to see the relevant BMW service info
 
 ## OBD Reports
 
-Open the earlier JSON report, then an optional later report from the same VIN. The viewer checks VIN format and matches both reports to the VIN in **Vehicle details** when entered. It does not validate vehicle ownership or a market-specific VIN check digit. Changing the VIN clears the selections. Reports stay local.
+To review a head-unit backup, select it in **One-click → Backup & restore** and choose **View faults**.
+The app opens its saved MGU fault list without contacting the vehicle. The backup remains unchanged.
 
-The table shows new codes, codes in both reports and codes only in the first. Absence in a later scan cannot confirm a repair. The viewer accepts Bimmhacks JSON snapshots containing a VIN and fault list, or UTF-8 JSON up to 4 MiB in this format.
+To review diagnostic scans, open **OBD Reports → Open first report…** and choose a TXT or JSON file.
+Choose **Open second report…** to compare a different file. Both reports must identify the same VIN
+and module and contain explicit fault lists. The app checks any VIN you entered in **Vehicle details**
+and hides the full VIN on the reports page. Files stay on your computer.
+
+- **New** means the code appears only in the second scan.
+- **In both** means both scans list that code.
+- **Only in first** means the later scan omits that code. This alone cannot confirm a repair.
+
+An empty list means the scan reported no codes. If fault data is missing, the count is unknown.
+You can review partial vehicle details individually. Select **Clear reports** when finished.
+Changing the VIN also clears both reports.
+
+### Supported report formats
+
+Use UTF-8 files up to 4 MiB with one module and up to 5,000 code entries. The following two
+examples can be saved separately and compared. They use simulated vehicle data.
+
+```text
+VIN: WBA12345678901234
+Module: DME
+Engine: B58
+Chassis: G20
+DTCs: P0301, P0171
+```
 
 ```json
 {
-  "vin": "WBA12345678901234",
-  "engine": "B58",
-  "chassis": "G20",
-  "generation": "G",
-  "prg": "Demo",
-  "dtcs": ["P0301", "P0171"]
+  "vehicle": {"vin": "WBA12345678901234", "module": "DME", "engine": "B58", "chassis": "G20"},
+  "dtcs": [{"code": "P0301"}, "P0302"]
 }
 ```
 
-Vehicle details can also be nested under `vehicle`. Only the VIN and one fault list are required. Use `dtcs`, `fault_codes` or `faults` at the top level with up to 5,000 code strings or objects containing `code`. An empty list means no codes were reported. Missing data cannot establish that result.
+TXT files also accept repeated `DTC` lines or `DTCs: none`. JSON vehicle fields can appear at
+the top level or in `vehicle`. Use one top-level fault list named `dtcs`, `fault_codes` or `faults`.
+Optional fields include generation and PRG. Bimmhacks head-unit manifests identify their module as MGU.
+A DME scan and an MGU backup cannot be compared even if they share a VIN.
 
 > Flashing app and installer developed by **Mr. Wali**. Root tool and Store are open source — see the
 > **Credits** tab.

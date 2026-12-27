@@ -106,7 +106,7 @@ def mainloop(root, *a):
                 for day, codes in (('01', ['P0301', 'P0302']), ('08', ['P0301', 'P0171'])):
                     path = os.path.join(demo, 'Example scan - April ' + day + '.json')
                     with open(path, 'w', encoding='utf-8') as stream:
-                        json.dump(dict(vin=VIN, engine='B58', chassis='G20', generation='G',
+                        json.dump(dict(vin=VIN, module='DME', engine='B58', chassis='G20', generation='G',
                                        prg='Demo', dtcs=codes), stream)
                     paths.append(path)
                 with patch.object(filedialog, 'askopenfilename', side_effect=paths):
