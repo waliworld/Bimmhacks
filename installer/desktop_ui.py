@@ -147,7 +147,7 @@ def wrapped(parent, text='', style='Muted.TLabel', padx=18, pady=(3, 3), **kwarg
 
 class Workspace:
     """Keep navigation fixed and all page controls reachable on shorter displays."""
-    def __init__(self, root):
+    def __init__(self, root, version=None):
         width = min(1170, root.winfo_screenwidth() - 36)
         height = min(960, root.winfo_screenheight() - 94)
         root.geometry('%dx%d' % (width, height))
@@ -159,6 +159,9 @@ class Workspace:
         identity = tk.Frame(bar, bg=PANEL)
         identity.pack(side='left', pady=14)
         brand(identity)
+        if version:
+            tk.Label(identity, text='v' + version, font=font(9, 'bold'), fg=ACCENT, bg=CHIP_BG,
+                     padx=8, pady=3).pack(side='left', padx=(10, 0))
         self.strip = tk.Frame(bar, bg=PANEL)
         self.strip.pack(side='right')
         tk.Frame(root, bg=LINE, height=1).pack(fill='x')

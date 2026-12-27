@@ -1,5 +1,8 @@
 # Bimmhacks MGU: Client Guide (iDrive 7 & 8)
 
+Look for **v1.32.1** beside the Bimmhacks logo. **Compare files** and **Remote Assistance** are
+part of this desktop app. You can skip the separate Recovery download and its patch.
+
 Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
 
 1. **Root access** over an ENET cable (one flash per car), with a **coding backup** taken first.
@@ -9,10 +12,10 @@ Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
 3. An **on-car App Store** — once it is installed, you browse, install and update every app from the
    car's own screen (RideTube, cluster/HUD maps, IterioDev's car-apps, and your own repo).
 
-The desktop installer has five tabs. **One-click**, **Root access** and **App Store** share the
+The desktop installer has six tabs. **One-click**, **Root access** and **App Store** share the
 **Vehicle details** panel. Check the VIN and head unit before each job. Changing the VIN clears the
-backup confirmation. Scroll down to see the **Activity log**. **Credits** lists the contributors.
-**Remote Assistance** hides vehicle details and the log.
+backup confirmation and any files selected for comparison. Scroll down to see the **Activity log**. **Credits** lists the contributors.
+**Compare files** and **Remote Assistance** hide vehicle details and the log.
 
 > Flashing app and installer developed by **Mr. Wali**. Root tool and Store are open source — see the
 > **Credits** tab.
@@ -62,7 +65,8 @@ Bimmhacks backup from before the change and choose **Verify**. This read-only ch
 the VIN, coding values and CAFD versions. **Run all** starts a new backup of the current car.
 A new backup cannot tell you whether the original settings came back.
 
-**Used BimmerUtility?** To compare exports offline, choose **One-click → Backup & restore → Compare files…**.
+**Used BimmerUtility?** Open **Compare files** directly or choose **One-click → Backup & restore → Compare files…**.
+Both open the same offline checker. BimmerUtility still handles its own vehicle operations.
 If your backup covers multiple modules, pick the same module in both exports. Extract any ZIP archives first.
 Select the original NCD and a fresh export from after the restart. The comparison checks the CAFD identifier,
 version, coding values, record checksums and declared record counts. A missing record count leaves the result

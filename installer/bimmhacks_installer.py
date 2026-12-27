@@ -34,7 +34,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.32.0'
+VERSION = '1.32.1'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -1614,13 +1614,14 @@ def run_gui():
     q = queue.Queue()
     busy = {'on': False}
     buttons = []
+    import backup_compare
     from desktop_ui import (ACCENT, BG, CHIP_BG, DANGER, GOOD, GOOD_SOFT, INK, MONO, MUTED,
                             PANEL, WARN, WARN_SOFT, Workspace, card, font, theme, two_up, wrapped)
 
     root = tk.Tk()
-    root.title('Bimmhacks MGU Tool  ·  BMW iDrive 7 & 8')
+    root.title('Bimmhacks v%s  ·  BMW iDrive 7 & 8' % VERSION)
     theme(root)
-    workspace = Workspace(root)
+    workspace = Workspace(root, version=VERSION)
     body, strip = workspace.body, workspace.strip
 
     def title(parent, text):
@@ -1741,12 +1742,12 @@ def run_gui():
     pages, tabs, headings = [], [], []
 
     def show(i):
-        if pages[i] in (support, p3):
+        if pages[i] in (support, p3, comparison):
             conn.pack_forget()
         elif not conn.winfo_manager():
             conn.pack(before=content, fill='x', pady=(0, 14))
         # Keep the activity log (including any earlier VIN or local paths) off the help screen.
-        if pages[i] is support:
+        if pages[i] in (support, comparison):
             act.pack_forget()
         elif not act.winfo_manager():
             act.pack(before=foot, fill='x', pady=(0, 14))
@@ -2062,13 +2063,15 @@ def run_gui():
     button(bb1, 'Verify', lambda: on_bk('verify'))
     button(bb1, 'Dry run', lambda: on_bk('dry'))
     button(bb1, 'Inspect NCD…', on_inspect_ncd)
-    from backup_compare import open_compare
     bb2 = row(b0, pady=(5, 2))
     button(bb2, 'Refresh', refresh_backups)
     button(bb2, 'Open folder', lambda: (os.makedirs(CODING_BACKUP_DIR, exist_ok=True), _open_path(CODING_BACKUP_DIR)))
-    button(bb2, 'Compare files…', lambda: open_compare(root))
+    button(bb2, 'Compare files…', lambda: show(pages.index(comparison)))
     bb3 = row(b0, pady=(5, 14))
     button(bb3, restore_button_label(short=True), lambda: on_bk('restore'), style='Danger.TButton')
+
+    comparison = section('Compare files', 'OFFLINE  ·  READ ONLY', 'Compare files', backup_compare.DESCRIPTION)
+    clear_comparison = backup_compare.comparison_panel(comparison, back=lambda: show(pages.index(p0)))
 
     # ======================================================= 1. Root access (+ coding backup / restore)
     p1 = section('Root access', 'ADVANCED SETUP', 'Root access and coding',
@@ -2101,6 +2104,7 @@ def run_gui():
         if current_vin == vin:
             return
         current_vin = vin
+        clear_comparison()
         backup_done.set(False)
         arch_var.set('')
         car_line.set('Car not identified yet.')
@@ -2576,6 +2580,7 @@ ROOT_ACTIONS = {'root-status': 'status', 'root-flash': 'flash', 'root-enable': '
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Bimmhacks MGU Tool - root access, coding backup, App Store (iDrive 7 & 8)')
+    ap.add_argument('--version', action='version', version='Bimmhacks ' + VERSION)
     ap.add_argument('action', nargs='?', default='gui',
                     choices=['gui',
                              'root-status', 'root-flash', 'root-enable', 'root-fix-key', 'root-disable',

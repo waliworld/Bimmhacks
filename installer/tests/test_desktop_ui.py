@@ -1,4 +1,5 @@
 """Offline Tk integration tests. Run on a desktop or under xvfb-run."""
+import io
 import os
 import sys
 import tempfile
@@ -13,7 +14,7 @@ import coding_backup as cb
 
 try:
     import tkinter as tk
-    from tkinter import messagebox, ttk
+    from tkinter import filedialog, messagebox, ttk
 except ImportError:
     tk = None
 
@@ -22,6 +23,18 @@ def widgets(parent):
     for child in parent.winfo_children():
         yield child
         yield from widgets(child)
+
+
+class Version(unittest.TestCase):
+    def test_version_matches_the_guides_and_cli(self):
+        for guide in ('README.md', 'CLIENT-GUIDE.md'):
+            with self.subTest(guide=guide):
+                text = (Path(__file__).resolve().parents[2] / guide).read_text(encoding='utf-8')
+                self.assertIn('v' + app.VERSION, text.split('\n\n')[1])
+        with patch('sys.stdout', new_callable=io.StringIO) as output, self.assertRaises(SystemExit) as done:
+            app.main(['--version'])
+        self.assertEqual(done.exception.code, 0)
+        self.assertEqual(output.getvalue().strip(), 'Bimmhacks ' + app.VERSION)
 
 
 @unittest.skipUnless(tk and (sys.platform in ('win32', 'darwin') or os.getenv('DISPLAY')), 'Tk display required')
@@ -140,17 +153,51 @@ class Desktop(unittest.TestCase):
             with patch.object(app, '_run_coding') as vehicle:
                 self.control('Compare files…').invoke()
                 self.root.update()
-                window, = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)]
-                self.assertIn('Compare files', window.title())
-                self.assertTrue(self.control('Compare files').instate(['disabled']))
-                window.destroy()
+                self.assertFalse(any(isinstance(w, tk.Toplevel) for w in self.root.winfo_children()))
+                self.assertFalse(self.vin.winfo_viewable())
+                self.assertFalse(self.control('Clear').winfo_viewable())
+                run = self.control('Compare files')
+                self.assertTrue(run.winfo_viewable() and run.instate(['disabled']))
+                files = [Path(app.CODING_BACKUP_DIR, name) for name in ('original.zip', 'current.zip')]
+                for path in files:
+                    path.write_bytes(b'same content')
+                selectors = [w for w in widgets(self.root) if isinstance(w, ttk.Button) and w['text'] == 'Choose file…']
+                with patch.object(filedialog, 'askopenfilename', side_effect=[str(p) for p in files]):
+                    for choose in selectors:
+                        choose.invoke()
+                self.assertFalse(run.instate(['disabled']))
+                run.invoke()
+                deadline = time.monotonic() + 3
+                while run.instate(['disabled']) and time.monotonic() < deadline:
+                    self.root.update()
+                    time.sleep(.01)
+                self.assertTrue(any(isinstance(w, ttk.Label) and w['text'] == 'Identical files'
+                                    for w in widgets(self.root)))
+                self.control('Clear files').invoke()
+                self.assertTrue(run.instate(['disabled']))
+                self.assertEqual(sum(w['text'] == 'No file selected' for w in widgets(self.root)
+                                     if isinstance(w, ttk.Label)), 2)
+                with patch.object(filedialog, 'askopenfilename', side_effect=[str(p) for p in files]):
+                    for choose in selectors:
+                        choose.invoke()
+                self.assertFalse(run.instate(['disabled']))
+                self.control('Back to One-click').invoke()
                 self.root.update()
+                self.assertTrue(self.vin.winfo_viewable())
+                self.vin.insert(0, 'WBA12345678901234')
+                self.control('Compare files…').invoke()
+                self.root.update()
+                self.assertTrue(run.instate(['disabled']))
                 vehicle.assert_not_called()
         self.open_window(check)
 
     def test_help_navigation_and_privacy(self):
         def tour():
-            self.assertEqual(len(self.tabs), 5)
+            self.assertIn('v' + app.VERSION, self.root.title())
+            self.assertTrue(any(isinstance(w, tk.Label) and w['text'] == 'v' + app.VERSION
+                                for w in widgets(self.root)))
+            self.assertEqual([t['text'] for t in self.tabs], [
+                'One-click', 'Compare files', 'Root access', 'App Store', 'Credits', 'Remote Assistance'])
             self.control('Get help from a technician').invoke()
             self.root.update()
             self.assertFalse(self.vin.winfo_viewable())
@@ -162,9 +209,9 @@ class Desktop(unittest.TestCase):
                     launch.assert_called_with('https://support.example.org' + path)
             for size in ('720x540', '1170x880'):
                 self.root.geometry(size)
-                for index in range(5):
+                for index, tab in enumerate(self.tabs):
                     self.tab(index)
-                    self.assertEqual(self.vin.winfo_viewable(), index < 3)
+                    self.assertEqual(self.vin.winfo_viewable(), tab['text'] in ('One-click', 'Root access', 'App Store'))
                     for w in widgets(self.root):
                         if isinstance(w, (ttk.Button, ttk.Checkbutton)) and w.winfo_viewable():
                             self.assertGreaterEqual(w.winfo_width() + 2, w.winfo_reqwidth(), w.cget('text'))
@@ -175,7 +222,7 @@ class Desktop(unittest.TestCase):
 
     def test_backup_confirmation_clears_on_vin_change_and_failure(self):
         def check():
-            self.tab(1)
+            self.tab(2)
             box = self.control('I have a coding backup for this vehicle')
             box.invoke()
             self.assertTrue(box.instate(['selected']))

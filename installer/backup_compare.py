@@ -69,26 +69,32 @@ def compare(original, current):
                   % (labels[0], len(before)), True)
 
 
-def open_compare(parent=None):
-    """Run as a standalone desktop tool or as a window in the One-click tab."""
+DESCRIPTION = 'Check two NCD exports from the same module, or compare two other files byte for byte.'
+
+
+def comparison_panel(body, back=None):
+    """Mount the same read-only checker in the main app or the optional standalone viewer."""
     import tkinter as tk
     from tkinter import filedialog, ttk
-    from desktop_ui import ACCENT, BG, GOOD, INK, MUTED, PANEL, WARN, Workspace, card, font, theme, wrapped
+    from desktop_ui import ACCENT, BG, GOOD, INK, MUTED, PANEL, WARN, card, font, wrapped
 
-    window = tk.Toplevel(parent) if parent else tk.Tk()
-    if not parent:
-        theme(window)
-    window.title('Bimmhacks  ·  Compare files')
-    view = Workspace(window)
-    window.geometry('%dx%d' % (min(850, window.winfo_screenwidth() - 36),
-                               min(770, window.winfo_screenheight() - 94)))
-    view.eyebrow.configure(text='BACKUP CHECK')
-    view.heading.configure(text='Compare files')
-    view.description.configure(text='Check two NCD exports from the same module, or compare two other files byte for byte.')
-    tk.Label(view.strip, text='Offline  ·  Read only', font=font(10, 'bold'), bg=PANEL, fg=GOOD).grid()
-    files = card(view.body)
+    window = body.winfo_toplevel()
+    files = card(body)
     paths = [None, None]
     selectors = []
+    generation = 0
+
+    def reset():
+        nonlocal generation
+        generation += 1
+        paths[:] = [None, None]
+        for field in info:
+            field.configure(text='No file selected', foreground=MUTED)
+        for button in selectors:
+            button.state(['!disabled'])
+        run.state(['disabled'])
+        headline.configure(text='Waiting for two files', foreground=INK)
+        detail.configure(text='Files stay on this computer. No changes are made.')
 
     def select(index):
         path = filedialog.askopenfilename(parent=window, title=('Choose original backup', 'Choose current backup')[index],
@@ -114,6 +120,7 @@ def open_compare(parent=None):
 
     def start():
         chosen = tuple(paths)
+        job = generation
         output = Queue()
         for button in selectors + [run]:
             button.state(['disabled'])
@@ -129,6 +136,8 @@ def open_compare(parent=None):
                 output.put(Result('Comparison stopped', 'Could not finish reading these files.'))
 
         def finish():
+            if job != generation:
+                return
             try:
                 result = output.get_nowait()
             except Empty:
@@ -142,16 +151,41 @@ def open_compare(parent=None):
         Thread(target=worker, daemon=True).start()
         finish()
 
-    run = ttk.Button(files, text='Compare files', command=start, style='Accent.TButton', state='disabled')
-    run.pack(anchor='w', padx=18, pady=(6, 16))
-    results = card(view.body)
+    actions = tk.Frame(files, bg=PANEL)
+    actions.pack(fill='x', padx=18, pady=(6, 16))
+    run = ttk.Button(actions, text='Compare files', command=start, style='Accent.TButton', state='disabled')
+    run.pack(side='left')
+    ttk.Button(actions, text='Clear files', command=reset).pack(side='left', padx=8)
+    if back:
+        ttk.Button(actions, text='Back to One-click', command=back).pack(side='right')
+    results = card(body)
     headline = wrapped(results, 'Waiting for two files', 'Title.TLabel', pady=(14, 4))
     detail = wrapped(results, 'Files stay on this computer. No changes are made.', pady=(0, 16))
-    note = tk.Label(view.body, text='For a manual restore, use your original backup and a fresh export taken after restart. '
+    note = tk.Label(body, text='For a manual restore, use your original backup and a fresh export taken after restart. '
                     'NCD files do not identify the VIN. This checks the selected files only.',
                     fg=MUTED, bg=BG, justify='left', font=font(), anchor='w')
     note.pack(fill='x', pady=(0, 16))
     note.bind('<Configure>', lambda e: note.configure(wraplength=max(50, e.width - 4)))
+    return reset
+
+
+def open_compare(parent=None):
+    """Keep the original standalone entry point for offline inspection."""
+    import tkinter as tk
+    from desktop_ui import GOOD, PANEL, Workspace, font, theme
+
+    window = tk.Toplevel(parent) if parent else tk.Tk()
+    if not parent:
+        theme(window)
+    window.title('Bimmhacks  ·  Compare files')
+    view = Workspace(window)
+    window.geometry('%dx%d' % (min(850, window.winfo_screenwidth() - 36),
+                               min(770, window.winfo_screenheight() - 94)))
+    view.eyebrow.configure(text='BACKUP CHECK')
+    view.heading.configure(text='Compare files')
+    view.description.configure(text=DESCRIPTION)
+    tk.Label(view.strip, text='Offline  ·  Read only', font=font(10, 'bold'), bg=PANEL, fg=GOOD).grid()
+    comparison_panel(view.body)
     if parent:
         window.transient(parent)
         return window

@@ -4,7 +4,7 @@
     xvfb-run -a -s "-screen 0 1200x1320x24" python3 installer/tests/desktop_shots.py
 
 Needs Tk (python3-tk), Xvfb and ImageMagick (`import`; `convert`/`montage` optional). Nothing else -
-it captures all five tabs as they open (static views), so there is no car, no network and no Store
+it captures all six tabs as they open (static views), so there is no car, no network and no Store
 checkout to set up. Writes installer/screenshots/NN-name.png + a one-page overview, and refreshes
 installer/screenshot.png (the README's picture). Only you see the result.
 """
@@ -15,6 +15,14 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 OUT = os.environ.get('OUT') or os.path.join(REPO, 'installer', 'screenshots')
 os.makedirs(OUT, exist_ok=True)
 W, H = 1170, 1290
+SCREENS = [
+    ('One-click', '01-one-click'),
+    ('Compare files', '06-compare-files'),
+    ('Root access', '02-root-access'),
+    ('App Store', '03-app-store'),
+    ('Credits', '04-credits'),
+    ('Remote Assistance', '05-remote-assistance'),
+]
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(REPO, 'installer'))
 sys.path.insert(0, os.path.join(REPO, 'tools', 'idrive7-8-ssh-root'))
 import coding_backup as cb
@@ -85,18 +93,12 @@ def mainloop(root, *a):
                         os.path.join(OUT, name + '.png')], check=True)
         shots.append(name)
 
-    tabs = lambda: all_of(root, lambda c: isinstance(c, tk.Label) and c.cget('cursor') == 'hand2')
-
-    def go_tab(i):
-        tabs()[i].event_generate('<Button-1>')
-        root.update(); root.update_idletasks()
-
     def run():
-        shot('01-one-click')                 # one-click setup + every backup in one list
-        go_tab(1); shot('02-root-access')    # root access + the coding backup / restore card
-        go_tab(2); shot('03-app-store')      # the on-car App Store installer
-        go_tab(3); shot('04-credits')
-        go_tab(4); shot('05-remote-assistance')
+        tabs = {w.cget('text'): w for w in all_of(
+            root, lambda c: isinstance(c, tk.Label) and c.cget('cursor') == 'hand2')}
+        for label, name in SCREENS:
+            tabs[label].event_generate('<Button-1>')
+            shot(name)
         print('shots:', len(shots))
         root.destroy()
 
@@ -118,12 +120,9 @@ def finish():
             p = os.path.join(OUT, n)
             subprocess.run(['convert', p, '-colors', '256', '-define', 'png:compression-level=9', p], check=True)
     sheet = os.path.join(OUT, '00-overview.png')
-    tiles = ['01-one-click.png', '02-root-access.png', '03-app-store.png', '04-credits.png', '05-remote-assistance.png']
+    tiles = [name + '.png' for _, name in SCREENS]
     if shutil.which('montage') and all(t in names for t in tiles):
         paths = [os.path.join(OUT, t) for t in tiles]
-        pocket = os.path.join(REPO, 'installer', 'pocket-screenshot.png')
-        if os.path.isfile(pocket):
-            paths.append(pocket)
         subprocess.run(['montage'] + paths + ['-tile', '2x3', '-geometry',
                        '680x730+8+8', '-background', '#dae2ee', sheet], check=True)
         if shutil.which('convert'):

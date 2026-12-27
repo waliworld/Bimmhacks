@@ -1,4 +1,12 @@
-# Bimmhacks: root access, coding backup & the on-car App Store (iDrive 7 & 8)
+# Bimmhacks for BMW iDrive 7 & 8
+
+**Desktop v1.32.1** includes **Compare files** and **Remote Assistance** in the main window.
+Look for the version beside the Bimmhacks logo. If you see the older interface, check which folder
+your shortcut opens. An earlier download stays at its original version.
+
+The [Recovery 1.32.0 release](https://github.com/waliworld/Bimmhacks/releases/tag/recovery-v1.32.0)
+is an optional standalone checker. The desktop app already includes the checker and the redesign.
+Skip the old patch. **BimmerUtility** remains a separate product. You can compare its NCD exports here.
 
 A clean one-window tool for BMW **MGU head units (iDrive 7 & 8)** that a client runs on their own PC.
 It brings vehicle setup, coding backups, App Store management and technician assistance into one window.
@@ -55,11 +63,12 @@ gates. Build and use: [docs/POCKET.md](docs/POCKET.md) (`installer/pocket_server
 <td width="50%"><img src="installer/screenshots/04-credits.png" alt="Credits"><br><sub><b>Credits.</b> The people and projects behind every part.</sub></td>
 </tr>
 <tr>
-<td colspan="2"><img src="installer/screenshots/05-remote-assistance.png" alt="Get help from your technician"><br><sub><b>Remote Assistance.</b> Open the Windows guide or share a checklist with your technician. The portal keeps your VIN, files and activity log private.</sub></td>
+<td width="50%"><img src="installer/screenshots/06-compare-files.png" alt="Compare files"><br><sub><b>Compare files.</b> Check a pair of NCD exports from the same module or compare two other files byte for byte. Both files stay on your computer.</sub></td>
+<td width="50%"><img src="installer/screenshots/05-remote-assistance.png" alt="Get help from your technician"><br><sub><b>Remote Assistance.</b> Open the Windows guide or share a checklist with your technician. The portal keeps your VIN, files and activity log private.</sub></td>
 </tr>
 </table>
 
-The desktop installer has five tabs. On smaller screens, the cards stack and the navigation stays visible while you scroll.
+The desktop installer has six tabs. On smaller screens, the cards stack and the navigation stays visible while you scroll.
 
 - **One-click.** **Identify car** (read-only) fills the VIN and the head unit from one status read. Tick what
   to do and choose **Run all**. The installer attempts a new backup before any selected flash, coding restore
@@ -72,11 +81,12 @@ The desktop installer has five tabs. On smaller screens, the cards stack and the
   To check a manual recovery, select the original backup and choose **Verify**. One-click marks native restore complete only after
   checking the coding and CAFD versions after restart. Manual verification remains pending when the Store
   step is omitted or an external tool handles restore. The CLI returns 3 when manual steps remain. The
-  **Backup & restore** panel lists backups for all cars. **Compare files…** checks two NCD exports offline,
-  including exports from BimmerUtility. Run the comparison on its own with `python installer/backup_compare.py`.
+  **Backup & restore** panel lists backups for all cars. **Compare files…** opens the comparison tab.
   For manual recovery, upstream recommends E-Sys or ISTA. A saved `.ncd` can restore the original coding
   values once the matching CAFD is present. Command line:
   `full-setup --yes-flash [--arch …] [--no-flash] [--no-restore] [--no-store]` and `list-backups`.
+- **Compare files** works offline without a car. Select exports from the same vehicle and module.
+  **Clear files** resets both selections. You can also run the checker alone with `python installer/backup_compare.py`.
 - **Root access.** Detect the VIN by broadcast, **back up the coding** over ENET, then **Flash + enable
   SSH** — which forces a backup first (take one now, or confirm a warning that you have one from another
   tool). **Fix blue screen** recovers a unit stuck in programming mode. The card on the right is the
@@ -148,8 +158,9 @@ python3 installer/make_client_package.py --pocket  # only the Pocket box
 # -> dist/Bimmhacks-Pocket-<version>.zip          the Raspberry Pi box (server + phone page + engine)
 ```
 
-GitHub Actions builds both zips on every push (*Actions → Client installer package → artifacts*), and
-checks that neither carries a BMW SDK or client SSH key and that the PC zip has no Pocket code. Send the
+Only successful *Actions → Client installer package* builds provide current ZIP artifacts.
+Check the version in the file name against the version in the desktop header. The workflow checks
+that neither ZIP carries a BMW SDK or client SSH key and that the PC ZIP has no Pocket code. Send the
 PC zip with [CLIENT-GUIDE.md](CLIENT-GUIDE.md); the client unzips it and double-clicks
 `Install Bimmhacks Apps.cmd`. The Pocket zip goes onto the box — see [docs/POCKET.md](docs/POCKET.md).
 
