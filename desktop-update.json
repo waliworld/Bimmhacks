@@ -1,0 +1,1286 @@
+{
+  "versions": {
+    "de3ee009bf2dd31edea095119f2a1c332d1f251c4f5f55705f51a71865330934": "1.32.1",
+    "7356e4571fcade9ad403347cf6012006d0f6b0e18d05c97e95ff10fc6a705a94": "1.33.0-preview",
+    "7f64026e434f0ed3df19d9dcdbb95e5ba64960b74f5d685bbf232f2d9b1af2a9": "1.33.0-preview.2",
+    "c24f9af7bfe7322ec4ea95c61cf3bbd93e5752c9831be84ea6be2c4b8743e59c": "1.33.0-preview.2",
+    "04237f5d3222d06c965af145e785f40872dc8b0240b86cefe17d5e36a74d3207": "1.33.0-preview.3",
+    "abab60008432aa316f6f1c807c95ee82536a0656ea1d24e88d61f1aa06bae11e": "1.33.0"
+  },
+  "files": {
+    "installer/bimmhacks_installer.py": {
+      "target": "abab60008432aa316f6f1c807c95ee82536a0656ea1d24e88d61f1aa06bae11e",
+      "from": {
+        "de3ee009bf2dd31edea095119f2a1c332d1f251c4f5f55705f51a71865330934": [
+          [
+            35,
+            35,
+            "from collections import namedtuple\n"
+          ],
+          [
+            36,
+            37,
+            "VERSION = '1.33.0'\n"
+          ],
+          [
+            730,
+            733,
+            "BackupIdentity = namedtuple('BackupIdentity', 'protocol cafds signatures')\n\n\ndef checked_backup(path, vin, original=None):\n    \"\"\"Check both content and identity. Pin the files throughout one setup run.\"\"\"\n    import coding_backup as cb\n    try:\n        snapshot = cb.load_backup(path)\n        protocol = cb.validate_backup_files(path, snapshot, vin or snapshot.get('vin'))\n        cafds = cb._backup_cafds(snapshot)\n        signatures = []\n        for file in [path] + cb.ncd_files(path):\n            digest = hashlib.sha256()\n            with open(file, 'rb') as stream:\n                for chunk in iter(lambda: stream.read(65536), b''):\n                    digest.update(chunk)\n            signatures.append((os.path.basename(file), digest.digest()))\n    except (cb.CodingError, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as e:\n        raise InstallerError('Cannot verify the coding backup. %s' % e) from e\n    identity = BackupIdentity(protocol, frozenset(cafds), tuple(signatures))\n    if original is not None and identity != original:\n        raise InstallerError('The original backup changed during setup. Check your independent copy.')\n    return identity\n\n\ndef do_restore_coding_external(log, backup_json, vin=None, ip=None, gateway='auto', original=None):\n    \"\"\"Give the operator's tool private working copies, never the original backup.\"\"\"\n    import coding_backup as cb\n"
+          ],
+          [
+            734,
+            734,
+            "    original = checked_backup(backup_json, vin, original)\n"
+          ],
+          [
+            735,
+            739,
+            "        with tempfile.TemporaryDirectory(prefix='bimmhacks-restore-') as staging:\n            manifest = shutil.copyfile(backup_json, os.path.join(staging, os.path.basename(backup_json)))\n            folder = os.path.splitext(manifest)[0] + '.ncd'\n            os.mkdir(folder)\n            for path in cb.ncd_files(backup_json):\n                shutil.copyfile(path, os.path.join(folder, os.path.basename(path)))\n            checked_backup(manifest, vin, original)\n            ce.restore(folder, vin=vin, ip=ip, gateway=gateway, backup_json=manifest, log=log)\n    except (OSError, ce.CodingToolError) as e:\n        raise InstallerError('External restore could not be confirmed. Keep the original backup. %s' % e) from e\n"
+          ],
+          [
+            742,
+            744,
+            "    \"\"\"Preserve the original snapshot and publish the external capture separately.\"\"\"\n    import coding_backup as cb\n"
+          ],
+          [
+            745,
+            748,
+            "    base = os.path.splitext(backup_json)[0] + '-external'\n    manifest, folder = base + '.json', base + '.ncd'\n"
+          ],
+          [
+            749,
+            762,
+            "        snap = cb.load_backup(backup_json)\n        if not cb.VIN_RE.fullmatch(vin or '') or snap.get('vin') != vin:\n            raise InstallerError('External capture needs a matching vehicle VIN.')\n        os.mkdir(folder)\n        name = 'coding-external-%s.ncd' % vin\n        output = os.path.join(folder, name)\n        ce.backup(vin=vin, ip=ip, ncd_out=output, gateway=gateway, log=log)\n        if cb.ncd_files(manifest) != [output]:\n            raise InstallerError('The external capture must provide one regular NCD file.')\n        with open(output, 'rb') as stream:\n            checksum = hashlib.sha256(stream.read()).hexdigest()\n        snap.update(ncd_captured=True, ncd_protocol='external', ncd_files=[name], ncd_sha256={name: checksum})\n        with open(manifest, 'x', encoding='utf-8') as stream:\n            json.dump(snap, stream, indent=2)\n    except (cb.CodingError, ce.CodingToolError, OSError, ValueError) as e:\n        raise InstallerError('External backup could not be saved. The original snapshot was kept. %s' % e) from e\n    log('External backup saved separately: ' + manifest)\n    return manifest\n"
+          ],
+          [
+            778,
+            778,
+            "    if confirm and not dry_run:\n        if checked_backup(backup_json, None).protocol != 'confirmed':\n            raise InstallerError('This backup requires its original external coding tool.')\n"
+          ],
+          [
+            1377,
+            1378,
+            "def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None, original_backup=None):\n"
+          ],
+          [
+            1386,
+            1387,
+            "    if original_backup and ('flash' in steps or 'restore' not in steps):\n        raise InstallerError('Select an original backup only for recovery without a flash.')\n    if steps.intersection(('flash', 'restore', 'store')):\n"
+          ],
+          [
+            1390,
+            1391,
+            "    vin = (vin or '').strip().upper()\n    if steps != {'backup'} and not re.fullmatch(r'[A-HJ-NPR-Z0-9]{17}', vin):\n"
+          ],
+          [
+            1395,
+            1396,
+            "    state = {'key': None, 'ip': None}\n    original = checked_backup(original_backup, vin) if original_backup else None\n"
+          ],
+          [
+            1428,
+            1445,
+            "        if os.path.isfile(bj) and not _backup_ncd_state(bj)[0] and coding_tool_available('backup'):\n            log('Asking the configured tool to capture a separate NCD ...')\n            try:\n                bj = do_backup_coding_external(log, bj, vin=vin, gateway=gateway)\n            except InstallerError as e:\n                log(str(e))\n        try:\n            current = checked_backup(bj, vin)\n        except InstallerError as e:\n            if steps != {'backup'}:\n                stop('backup', e)\n            mark('backup', 'manual', 'Snapshot only. No complete NCD verified. %s' % e)\n        else:\n            protocol = current.protocol\n            note = 'NCD checked' if protocol == 'confirmed' else 'external NCD checked'\n"
+          ],
+          [
+            1446,
+            1448,
+            "            if 'flash' in steps:\n                original_backup, original = bj, current\n"
+          ],
+          [
+            1450,
+            1458,
+            ""
+          ],
+          [
+            1477,
+            1482,
+            "        # A new snapshot of an already changed car cannot prove recovery.\n        bj = original_backup\n        mode = 'manual'\n        if bj:\n            try:\n                source = checked_backup(bj, vin, original)\n                if source.cafds != current.cafds:\n                    raise InstallerError('The selected original and current CAFD versions differ. '\n                                         'Ask a service provider to confirm the correct versions.')\n            except InstallerError as e:\n                stop('restore', e)\n            mode = coding_mode(source.protocol)\n            log('Original recovery backup: ' + bj)\n"
+          ],
+          [
+            1488,
+            1489,
+            "                do_restore_coding_external(log, bj, vin=vin, ip=state['ip'], gateway=gateway, original=original)\n"
+          ],
+          [
+            1510,
+            1511,
+            "        elif bj:\n            ncd_dir = os.path.splitext(bj)[0] + '.ncd'\n"
+          ],
+          [
+            1519,
+            1522,
+            "            mark('restore', 'manual', 'Select the original pre-change backup or supply --backup. '\n                 'The new backup was saved separately. Nothing was restored.')\n"
+          ],
+          [
+            1553,
+            1553,
+            "                    checked_backup(bj, vin, original)\n"
+          ],
+          [
+            1556,
+            1556,
+            "                    checked_backup(bj, vin, original)\n"
+          ],
+          [
+            1617,
+            1617,
+            "    import dme_services\n    import obd_reports\n"
+          ],
+          [
+            1618,
+            1619,
+            "                            PANEL, WARN, WARN_SOFT, Workspace, card, font, theme, two_up, wrap_to_width, wrapped)\n"
+          ],
+          [
+            1744,
+            1745,
+            "        if pages[i] in (support, p3, comparison, reports, dme):\n"
+          ],
+          [
+            1749,
+            1750,
+            "        if pages[i] in (support, comparison, reports, dme):\n"
+          ],
+          [
+            1904,
+            1905,
+            "            text = 'Select the original backup in the list. A new backup will be saved separately before recovery.'\n"
+          ],
+          [
+            1923,
+            1923,
+            "        original_backup = None\n"
+          ],
+          [
+            1926,
+            1927,
+            "        elif 'restore' in steps and 'flash' not in steps:\n            selected = picked()\n            if not selected:\n                return\n            original_backup = selected['path']\n            if saved_backup_status(original_backup, vin) not in ('full', 'external'):\n                messagebox.showerror('Restore coding', 'Select a complete original backup for this VIN.')\n                return\n        if not blocked and 'store' in steps:\n"
+          ],
+          [
+            1939,
+            1939,
+            "            original_backup = None\n"
+          ],
+          [
+            1952,
+            1952,
+            "                if original_backup:\n                    lines.append('Restore from the selected original?\\n' + os.path.basename(original_backup))\n                    lines.append('A separate backup of the current coding will be saved first.')\n"
+          ],
+          [
+            1961,
+            1962,
+            "                result = do_full_setup(log, vin, arch, steps, node=node, ssh=ssh, original_backup=original_backup)\n"
+          ],
+          [
+            1976,
+            1977,
+            "    para(b0, 'Select the original backup for recovery without a flash. After restart, choose Verify to check saved coding and CAFD versions. A checked NCD confirms the backup only.')\n"
+          ],
+          [
+            2061,
+            2061,
+            "    def view_faults():\n        backup = picked()\n        if backup:\n            show(pages.index(reports))\n            open_report(backup['path'])\n\n"
+          ],
+          [
+            2071,
+            2071,
+            "    button(bb3, 'View faults', view_faults)\n"
+          ],
+          [
+            2107,
+            2107,
+            "        clear_reports()\n"
+          ],
+          [
+            2423,
+            2423,
+            "    # Offline reports and public BMW service information\n    reports = section('OBD Reports', 'OFFLINE  ·  READ ONLY', 'Compare diagnostic reports',\n                      'Open a saved TXT or JSON scan, or review a Bimmhacks backup. Files stay on this computer.')\n    clear_reports, open_report = obd_reports.report_panel(reports, vin_var.get)\n\n    dme = section('DME Services', 'BMW SERVICE INFORMATION', 'DME services',\n                  'Find the BMW service portal and factory programming tools for your region and vehicle.')\n    dme_services.service_panel(dme, _open_url)\n\n"
+          ],
+          [
+            2436,
+            2437,
+            "            wrap_to_width(label)\n"
+          ],
+          [
+            2506,
+            2507,
+            "    wrap_to_width(footer)\n"
+          ],
+          [
+            2600,
+            2601,
+            "    ap.add_argument('--backup', help='Original .json for verify-coding, restore-coding, inspect-ncd or full-setup --no-flash')\n"
+          ],
+          [
+            2651,
+            2651,
+            "            if a.dry_run:\n                raise InstallerError('Use restore-coding --dry-run to check a backup without writing.')\n"
+          ],
+          [
+            2667,
+            2668,
+            "            if a.backup and 'restore' in steps and not a.confirm_restore:\n                raise InstallerError('Review the original backup and use --confirm-restore for an authorized restore.')\n            r = do_full_setup(log, vin, arch, steps, gateway=a.gateway, original_backup=a.backup)\n"
+          ]
+        ],
+        "7356e4571fcade9ad403347cf6012006d0f6b0e18d05c97e95ff10fc6a705a94": [
+          [
+            35,
+            35,
+            "from collections import namedtuple\n"
+          ],
+          [
+            36,
+            37,
+            "VERSION = '1.33.0'\n"
+          ],
+          [
+            730,
+            733,
+            "BackupIdentity = namedtuple('BackupIdentity', 'protocol cafds signatures')\n\n\ndef checked_backup(path, vin, original=None):\n    \"\"\"Check both content and identity. Pin the files throughout one setup run.\"\"\"\n    import coding_backup as cb\n    try:\n        snapshot = cb.load_backup(path)\n        protocol = cb.validate_backup_files(path, snapshot, vin or snapshot.get('vin'))\n        cafds = cb._backup_cafds(snapshot)\n        signatures = []\n        for file in [path] + cb.ncd_files(path):\n            digest = hashlib.sha256()\n            with open(file, 'rb') as stream:\n                for chunk in iter(lambda: stream.read(65536), b''):\n                    digest.update(chunk)\n            signatures.append((os.path.basename(file), digest.digest()))\n    except (cb.CodingError, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as e:\n        raise InstallerError('Cannot verify the coding backup. %s' % e) from e\n    identity = BackupIdentity(protocol, frozenset(cafds), tuple(signatures))\n    if original is not None and identity != original:\n        raise InstallerError('The original backup changed during setup. Check your independent copy.')\n    return identity\n\n\ndef do_restore_coding_external(log, backup_json, vin=None, ip=None, gateway='auto', original=None):\n    \"\"\"Give the operator's tool private working copies, never the original backup.\"\"\"\n    import coding_backup as cb\n"
+          ],
+          [
+            734,
+            734,
+            "    original = checked_backup(backup_json, vin, original)\n"
+          ],
+          [
+            735,
+            739,
+            "        with tempfile.TemporaryDirectory(prefix='bimmhacks-restore-') as staging:\n            manifest = shutil.copyfile(backup_json, os.path.join(staging, os.path.basename(backup_json)))\n            folder = os.path.splitext(manifest)[0] + '.ncd'\n            os.mkdir(folder)\n            for path in cb.ncd_files(backup_json):\n                shutil.copyfile(path, os.path.join(folder, os.path.basename(path)))\n            checked_backup(manifest, vin, original)\n            ce.restore(folder, vin=vin, ip=ip, gateway=gateway, backup_json=manifest, log=log)\n    except (OSError, ce.CodingToolError) as e:\n        raise InstallerError('External restore could not be confirmed. Keep the original backup. %s' % e) from e\n"
+          ],
+          [
+            742,
+            744,
+            "    \"\"\"Preserve the original snapshot and publish the external capture separately.\"\"\"\n    import coding_backup as cb\n"
+          ],
+          [
+            745,
+            748,
+            "    base = os.path.splitext(backup_json)[0] + '-external'\n    manifest, folder = base + '.json', base + '.ncd'\n"
+          ],
+          [
+            749,
+            762,
+            "        snap = cb.load_backup(backup_json)\n        if not cb.VIN_RE.fullmatch(vin or '') or snap.get('vin') != vin:\n            raise InstallerError('External capture needs a matching vehicle VIN.')\n        os.mkdir(folder)\n        name = 'coding-external-%s.ncd' % vin\n        output = os.path.join(folder, name)\n        ce.backup(vin=vin, ip=ip, ncd_out=output, gateway=gateway, log=log)\n        if cb.ncd_files(manifest) != [output]:\n            raise InstallerError('The external capture must provide one regular NCD file.')\n        with open(output, 'rb') as stream:\n            checksum = hashlib.sha256(stream.read()).hexdigest()\n        snap.update(ncd_captured=True, ncd_protocol='external', ncd_files=[name], ncd_sha256={name: checksum})\n        with open(manifest, 'x', encoding='utf-8') as stream:\n            json.dump(snap, stream, indent=2)\n    except (cb.CodingError, ce.CodingToolError, OSError, ValueError) as e:\n        raise InstallerError('External backup could not be saved. The original snapshot was kept. %s' % e) from e\n    log('External backup saved separately: ' + manifest)\n    return manifest\n"
+          ],
+          [
+            778,
+            778,
+            "    if confirm and not dry_run:\n        if checked_backup(backup_json, None).protocol != 'confirmed':\n            raise InstallerError('This backup requires its original external coding tool.')\n"
+          ],
+          [
+            1377,
+            1378,
+            "def do_full_setup(log, vin, arch, steps, gateway='auto', node=None, ssh=None, original_backup=None):\n"
+          ],
+          [
+            1386,
+            1387,
+            "    if original_backup and ('flash' in steps or 'restore' not in steps):\n        raise InstallerError('Select an original backup only for recovery without a flash.')\n    if steps.intersection(('flash', 'restore', 'store')):\n"
+          ],
+          [
+            1390,
+            1391,
+            "    vin = (vin or '').strip().upper()\n    if steps != {'backup'} and not re.fullmatch(r'[A-HJ-NPR-Z0-9]{17}', vin):\n"
+          ],
+          [
+            1395,
+            1396,
+            "    state = {'key': None, 'ip': None}\n    original = checked_backup(original_backup, vin) if original_backup else None\n"
+          ],
+          [
+            1428,
+            1445,
+            "        if os.path.isfile(bj) and not _backup_ncd_state(bj)[0] and coding_tool_available('backup'):\n            log('Asking the configured tool to capture a separate NCD ...')\n            try:\n                bj = do_backup_coding_external(log, bj, vin=vin, gateway=gateway)\n            except InstallerError as e:\n                log(str(e))\n        try:\n            current = checked_backup(bj, vin)\n        except InstallerError as e:\n            if steps != {'backup'}:\n                stop('backup', e)\n            mark('backup', 'manual', 'Snapshot only. No complete NCD verified. %s' % e)\n        else:\n            protocol = current.protocol\n            note = 'NCD checked' if protocol == 'confirmed' else 'external NCD checked'\n"
+          ],
+          [
+            1446,
+            1448,
+            "            if 'flash' in steps:\n                original_backup, original = bj, current\n"
+          ],
+          [
+            1450,
+            1458,
+            ""
+          ],
+          [
+            1477,
+            1482,
+            "        # A new snapshot of an already changed car cannot prove recovery.\n        bj = original_backup\n        mode = 'manual'\n        if bj:\n            try:\n                source = checked_backup(bj, vin, original)\n                if source.cafds != current.cafds:\n                    raise InstallerError('The selected original and current CAFD versions differ. '\n                                         'Ask a service provider to confirm the correct versions.')\n            except InstallerError as e:\n                stop('restore', e)\n            mode = coding_mode(source.protocol)\n            log('Original recovery backup: ' + bj)\n"
+          ],
+          [
+            1488,
+            1489,
+            "                do_restore_coding_external(log, bj, vin=vin, ip=state['ip'], gateway=gateway, original=original)\n"
+          ],
+          [
+            1510,
+            1511,
+            "        elif bj:\n            ncd_dir = os.path.splitext(bj)[0] + '.ncd'\n"
+          ],
+          [
+            1519,
+            1522,
+            "            mark('restore', 'manual', 'Select the original pre-change backup or supply --backup. '\n                 'The new backup was saved separately. Nothing was restored.')\n"
+          ],
+          [
+            1553,
+            1553,
+            "                    checked_backup(bj, vin, original)\n"
+          ],
+          [
+            1556,
+            1556,
+            "                    checked_backup(bj, vin, original)\n"
+          ],
+          [
+            1617,
+            1617,
+            "    import dme_services\n"
+          ],
+          [
+            1619,
+            1620,
+            "                            PANEL, WARN, WARN_SOFT, Workspace, card, font, theme, two_up, wrap_to_width, wrapped)\n"
+          ],
+          [
+            1745,
+            1746,
+            "        if pages[i] in (support, p3, comparison, reports, dme):\n"
+          ],
+          [
+            1750,
+            1751,
+            "        if pages[i] in (support, comparison, reports, dme):\n"
+          ],
+          [
+            1905,
+            1906,
+            "            text = 'Select the original backup in the list. A new backup will be saved separately before recovery.'\n"
+          ],
+          [
+            1924,
+            1924,
+            "        original_backup = None\n"
+          ],
+          [
+            1927,
+            1928,
+            "        elif 'restore' in steps and 'flash' not in steps:\n            selected = picked()\n            if not selected:\n                return\n            original_backup = selected['path']\n            if saved_backup_status(original_backup, vin) not in ('full', 'external'):\n                messagebox.showerror('Restore coding', 'Select a complete original backup for this VIN.')\n                return\n        if not blocked and 'store' in steps:\n"
+          ],
+          [
+            1940,
+            1940,
+            "            original_backup = None\n"
+          ],
+          [
+            1953,
+            1953,
+            "                if original_backup:\n                    lines.append('Restore from the selected original?\\n' + os.path.basename(original_backup))\n                    lines.append('A separate backup of the current coding will be saved first.')\n"
+          ],
+          [
+            1962,
+            1963,
+            "                result = do_full_setup(log, vin, arch, steps, node=node, ssh=ssh, original_backup=original_backup)\n"
+          ],
+          [
+            1977,
+            1978,
+            "    para(b0, 'Select the original backup for recovery without a flash. After restart, choose Verify to check saved coding and CAFD versions. A checked NCD confirms the backup only.')\n"
+          ],
+          [
+            2063,
+            2065,
+            "        backup = picked()\n        if backup:\n"
+          ],
+          [
+            2066,
+            2067,
+            "            open_report(backup['path'])\n"
+          ],
+          [
+            2082,
+            2086,
+            ""
+          ],
+          [
+            2119,
+            2120,
+            "        clear_reports()\n"
+          ],
+          [
+            2436,
+            2436,
+            "    # Offline reports and public BMW service information\n    reports = section('OBD Reports', 'OFFLINE  ·  READ ONLY', 'Compare diagnostic reports',\n                      'Open a saved TXT or JSON scan, or review a Bimmhacks backup. Files stay on this computer.')\n    clear_reports, open_report = obd_reports.report_panel(reports, vin_var.get)\n\n    dme = section('DME Services', 'BMW SERVICE INFORMATION', 'DME services',\n                  'Find the BMW service portal and factory programming tools for your region and vehicle.')\n    dme_services.service_panel(dme, _open_url)\n\n"
+          ],
+          [
+            2449,
+            2450,
+            "            wrap_to_width(label)\n"
+          ],
+          [
+            2519,
+            2520,
+            "    wrap_to_width(footer)\n"
+          ],
+          [
+            2613,
+            2614,
+            "    ap.add_argument('--backup', help='Original .json for verify-coding, restore-coding, inspect-ncd or full-setup --no-flash')\n"
+          ],
+          [
+            2664,
+            2664,
+            "            if a.dry_run:\n                raise InstallerError('Use restore-coding --dry-run to check a backup without writing.')\n"
+          ],
+          [
+            2680,
+            2681,
+            "            if a.backup and 'restore' in steps and not a.confirm_restore:\n                raise InstallerError('Review the original backup and use --confirm-restore for an authorized restore.')\n            r = do_full_setup(log, vin, arch, steps, gateway=a.gateway, original_backup=a.backup)\n"
+          ]
+        ],
+        "7f64026e434f0ed3df19d9dcdbb95e5ba64960b74f5d685bbf232f2d9b1af2a9": [
+          [
+            37,
+            38,
+            "VERSION = '1.33.0'\n"
+          ],
+          [
+            739,
+            740,
+            "        protocol = cb.validate_backup_files(path, snapshot, vin or snapshot.get('vin'))\n"
+          ],
+          [
+            786,
+            788,
+            "        output = os.path.join(folder, name)\n        ce.backup(vin=vin, ip=ip, ncd_out=output, gateway=gateway, log=log)\n        if cb.ncd_files(manifest) != [output]:\n            raise InstallerError('The external capture must provide one regular NCD file.')\n        with open(output, 'rb') as stream:\n            checksum = hashlib.sha256(stream.read()).hexdigest()\n        snap.update(ncd_captured=True, ncd_protocol='external', ncd_files=[name], ncd_sha256={name: checksum})\n"
+          ],
+          [
+            810,
+            810,
+            "    if confirm and not dry_run:\n        if checked_backup(backup_json, None).protocol != 'confirmed':\n            raise InstallerError('This backup requires its original external coding tool.')\n"
+          ],
+          [
+            1656,
+            1657,
+            "                            PANEL, WARN, WARN_SOFT, Workspace, card, font, theme, two_up, wrap_to_width, wrapped)\n"
+          ],
+          [
+            2112,
+            2112,
+            "    def view_faults():\n        backup = picked()\n        if backup:\n            show(pages.index(reports))\n            open_report(backup['path'])\n\n"
+          ],
+          [
+            2122,
+            2122,
+            "    button(bb3, 'View faults', view_faults)\n"
+          ],
+          [
+            2477,
+            2479,
+            "                      'Open a saved TXT or JSON scan, or review a Bimmhacks backup. Files stay on this computer.')\n    clear_reports, open_report = obd_reports.report_panel(reports, vin_var.get)\n"
+          ],
+          [
+            2497,
+            2498,
+            "            wrap_to_width(label)\n"
+          ],
+          [
+            2567,
+            2568,
+            "    wrap_to_width(footer)\n"
+          ]
+        ],
+        "c24f9af7bfe7322ec4ea95c61cf3bbd93e5752c9831be84ea6be2c4b8743e59c": [
+          [
+            37,
+            38,
+            "VERSION = '1.33.0'\n"
+          ],
+          [
+            1664,
+            1665,
+            "                            PANEL, WARN, WARN_SOFT, Workspace, card, font, theme, two_up, wrap_to_width, wrapped)\n"
+          ],
+          [
+            2120,
+            2120,
+            "    def view_faults():\n        backup = picked()\n        if backup:\n            show(pages.index(reports))\n            open_report(backup['path'])\n\n"
+          ],
+          [
+            2130,
+            2130,
+            "    button(bb3, 'View faults', view_faults)\n"
+          ],
+          [
+            2485,
+            2487,
+            "                      'Open a saved TXT or JSON scan, or review a Bimmhacks backup. Files stay on this computer.')\n    clear_reports, open_report = obd_reports.report_panel(reports, vin_var.get)\n"
+          ],
+          [
+            2505,
+            2506,
+            "            wrap_to_width(label)\n"
+          ],
+          [
+            2575,
+            2576,
+            "    wrap_to_width(footer)\n"
+          ]
+        ],
+        "04237f5d3222d06c965af145e785f40872dc8b0240b86cefe17d5e36a74d3207": [
+          [
+            37,
+            38,
+            "VERSION = '1.33.0'\n"
+          ]
+        ]
+      }
+    },
+    "installer/desktop_ui.py": {
+      "target": "4047705afd8b6cbfd638afa98effa00d1f021028f67ecf468a35caff3994bd53",
+      "from": {
+        "d7f72a11e9393a0c2d993380a9b86b6350da89f3abf085a5b72dd929ea18e2f0": [
+          [
+            140,
+            140,
+            "def wrap_to_width(label, inset=4):\n    \"\"\"Wrap to allocated space without letting the last line resize its column.\"\"\"\n    # A natural-width label passes its new line length back to the grid. At some\n    # font sizes this toggles a pair of column widths forever during Tk startup.\n    label.configure(width=1)\n\n    def reflow(event):\n        length = max(50, event.width - inset)\n        if label.winfo_pixels(label.cget('wraplength') or 0) != length:\n            label.configure(wraplength=length)\n    label.bind('<Configure>', reflow, add='+')\n\n\n"
+          ],
+          [
+            143,
+            144,
+            "    wrap_to_width(label, 3)\n"
+          ],
+          [
+            173,
+            174,
+            "        # Give wrapping labels a finite width before the first canvas Configure.\n        # Otherwise their requested width can keep changing the size of their\n        # own parent and prevent Tk from ever mapping the window.\n        window = canvas.create_window(0, 0, anchor='n', window=self.body, width=min(1140, width - 64))\n"
+          ],
+          [
+            181,
+            182,
+            "            columns = len(cells)\n            for count in range(min(4, len(cells) - 1), 0, -1):\n                if event.width >= tabs_width + 65:\n                    break\n                columns = count\n                tabs_width = sum(max(w.winfo_reqwidth() for w in cells[i::count]) for i in range(count))\n"
+          ],
+          [
+            184,
+            185,
+            "            side = 'top' if columns < len(cells) or event.width < identity.winfo_reqwidth() + tabs_width + 65 else 'right'\n"
+          ],
+          [
+            194,
+            195,
+            "        wrap_to_width(self.heading)\n"
+          ],
+          [
+            197,
+            198,
+            "        wrap_to_width(self.description)\n"
+          ]
+        ],
+        "d8b71de57cd6fdd2b194ff97fade28ed18a49dcbbdf7f7b591f19778416b4374": [
+          [
+            140,
+            140,
+            "def wrap_to_width(label, inset=4):\n    \"\"\"Wrap to allocated space without letting the last line resize its column.\"\"\"\n    # A natural-width label passes its new line length back to the grid. At some\n    # font sizes this toggles a pair of column widths forever during Tk startup.\n    label.configure(width=1)\n\n    def reflow(event):\n        length = max(50, event.width - inset)\n        if label.winfo_pixels(label.cget('wraplength') or 0) != length:\n            label.configure(wraplength=length)\n    label.bind('<Configure>', reflow, add='+')\n\n\n"
+          ],
+          [
+            143,
+            144,
+            "    wrap_to_width(label, 3)\n"
+          ],
+          [
+            173,
+            174,
+            "        # Give wrapping labels a finite width before the first canvas Configure.\n        # Otherwise their requested width can keep changing the size of their\n        # own parent and prevent Tk from ever mapping the window.\n        window = canvas.create_window(0, 0, anchor='n', window=self.body, width=min(1140, width - 64))\n"
+          ],
+          [
+            180,
+            182,
+            "            tabs_width = sum(w.winfo_reqwidth() for w in cells)\n"
+          ],
+          [
+            183,
+            188,
+            "            for count in range(min(4, len(cells) - 1), 0, -1):\n                if event.width >= tabs_width + 65:\n                    break\n                columns = count\n                tabs_width = sum(max(w.winfo_reqwidth() for w in cells[i::count]) for i in range(count))\n"
+          ],
+          [
+            190,
+            191,
+            "            side = 'top' if columns < len(cells) or event.width < identity.winfo_reqwidth() + tabs_width + 65 else 'right'\n"
+          ],
+          [
+            200,
+            201,
+            "        wrap_to_width(self.heading)\n"
+          ],
+          [
+            203,
+            204,
+            "        wrap_to_width(self.description)\n"
+          ]
+        ],
+        "af764e785ffa45cf2892ad7a016ffa10717e854224a0acbed48c51c1eb9b3398": [
+          [
+            140,
+            140,
+            "def wrap_to_width(label, inset=4):\n    \"\"\"Wrap to allocated space without letting the last line resize its column.\"\"\"\n    # A natural-width label passes its new line length back to the grid. At some\n    # font sizes this toggles a pair of column widths forever during Tk startup.\n    label.configure(width=1)\n\n    def reflow(event):\n        length = max(50, event.width - inset)\n        if label.winfo_pixels(label.cget('wraplength') or 0) != length:\n            label.configure(wraplength=length)\n    label.bind('<Configure>', reflow, add='+')\n\n\n"
+          ],
+          [
+            143,
+            144,
+            "    wrap_to_width(label, 3)\n"
+          ],
+          [
+            173,
+            174,
+            "        # Give wrapping labels a finite width before the first canvas Configure.\n        # Otherwise their requested width can keep changing the size of their\n        # own parent and prevent Tk from ever mapping the window.\n        window = canvas.create_window(0, 0, anchor='n', window=self.body, width=min(1140, width - 64))\n"
+          ],
+          [
+            182,
+            183,
+            "            for count in range(min(4, len(cells) - 1), 0, -1):\n"
+          ],
+          [
+            199,
+            200,
+            "        wrap_to_width(self.heading)\n"
+          ],
+          [
+            202,
+            203,
+            "        wrap_to_width(self.description)\n"
+          ]
+        ],
+        "68d36ebd1cdfc0a27f5b22cc9317df8cb56e09e14712a0a7ca22f1322575e4f5": [
+          [
+            140,
+            140,
+            "def wrap_to_width(label, inset=4):\n    \"\"\"Wrap to allocated space without letting the last line resize its column.\"\"\"\n    # A natural-width label passes its new line length back to the grid. At some\n    # font sizes this toggles a pair of column widths forever during Tk startup.\n    label.configure(width=1)\n\n    def reflow(event):\n        length = max(50, event.width - inset)\n        if label.winfo_pixels(label.cget('wraplength') or 0) != length:\n            label.configure(wraplength=length)\n    label.bind('<Configure>', reflow, add='+')\n\n\n"
+          ],
+          [
+            143,
+            144,
+            "    wrap_to_width(label, 3)\n"
+          ],
+          [
+            185,
+            186,
+            "            for count in range(min(4, len(cells) - 1), 0, -1):\n"
+          ],
+          [
+            202,
+            203,
+            "        wrap_to_width(self.heading)\n"
+          ],
+          [
+            205,
+            206,
+            "        wrap_to_width(self.description)\n"
+          ]
+        ]
+      }
+    },
+    "installer/dme_services.py": {
+      "target": "5ff86ca1965aa841742e359e87a8e72bd46d8f8b0afad80250f117190fa1407c",
+      "from": {
+        "missing": [
+          [
+            0,
+            0,
+            "\"\"\"Public BMW service information. No access to the car, saved VIN or credentials.\"\"\"\n\nTIS = 'https://bmwtechinfo.bmwgroup.com/tisUI/'\nTIS_GUIDE = TIS + 'assets/site_information.pdf'\nAOS = 'https://aos.bmwgroup.com/'\nAOS_PRICES = AOS + 'price-list'\n\nREGIONS = {\n    'United States and Canada': (\n        'BMW Technical Information System',\n        'BMW passenger cars and SUVs require a BMW TIS account and subscription. MINI and Rolls-Royce '\n        'have separate portals and subscriptions.',\n        '$32 / 24 hours   ·   $270 / 30 days   ·   $2,700 / year',\n        ('Open BMW TIS', TIS), ('Site guide', TIS_GUIDE)),\n    'Other markets': (\n        'BMW Aftersales Online System',\n        'Eligible workshops register their business with BMW. Check local availability and select '\n        'Electrical Diagnosis & Programming. Security-related work may require extra approval.',\n        '€9 per hour   ·   €19 per day   ·   €99 per week   ·   €340 per month   ·   €3,305 per year',\n        ('Open BMW AOS', AOS), ('Check prices', AOS_PRICES)),\n}\n\nSERIES = {\n    'BMW F, G and newer series': 'ISTA provides diagnostics and factory programming for these vehicles.',\n    'BMW E series': 'BMW lists ISTA/P for programming E-series vehicles. Older models may need an adapter.',\n    'MINI R series': 'BMW lists ISTA/P for MINI R-series programming. In the US and Canada, use MINI TechInfo.',\n    'Other or unknown': 'Ask a BMW service provider to check the model, production date and control unit by VIN.',\n}\n\n\ndef service_panel(page, open_url):\n    import tkinter as tk\n    from tkinter import messagebox, ttk\n    from desktop_ui import ACCENT, BG, CHIP_BG, INK, PANEL, card, font, two_up, wrap_to_width, wrapped\n\n    def visit(url):\n        if not open_url(url):\n            messagebox.showinfo('Open in your browser', 'Open this BMW address in a browser.\\n\\n' + url)\n\n    def selector(parent, label, options, value):\n        wrapped(parent, label, 'Kicker.TLabel', pady=(16, 6))\n        box = ttk.Combobox(parent, textvariable=value, values=list(options), state='readonly')\n        box.pack(fill='x', padx=18, pady=(0, 6))\n        return box\n\n    status = card(page)\n    wrapped(status, 'DME unlock is unavailable in Bimmhacks', 'Title.TLabel', pady=(14, 4))\n    wrapped(status, 'BMW documents factory programming and control unit replacement. Neither service '\n            'establishes that an engine computer can be unlocked. This page only opens public BMW information.',\n            pady=(0, 16))\n    left, right = two_up(page)\n    offer = card(left)\n    region = tk.StringVar(value=next(iter(REGIONS)))\n    locations = selector(offer, 'Where are you servicing the car?', REGIONS, region)\n    name = wrapped(offer, style='Title.TLabel', pady=(12, 4))\n    licensing = wrapped(offer)\n    rate = tk.Label(offer, bg=CHIP_BG, fg=ACCENT, anchor='w', justify='left', font=font(10, 'bold'),\n                    padx=12, pady=10, wraplength=280)\n    rate.pack(fill='x', padx=18, pady=(12, 4))\n    wrap_to_width(rate, 26)\n    wrapped(offer, 'BMW access fees only. Check prices and eligibility before paying. Bimmhacks is free.',\n            'Small.TLabel')\n    actions = tk.Frame(offer, bg=PANEL)\n    actions.pack(fill='x', padx=18, pady=(10, 18))\n    portal = ttk.Button(actions, style='Accent.TButton')\n    portal.pack(side='left', padx=(0, 8))\n    more = ttk.Button(actions)\n    more.pack(side='left')\n\n    def update_offer(*_):\n        heading, condition, price, primary, secondary = REGIONS[region.get()]\n        name.configure(text=heading)\n        licensing.configure(text=condition)\n        rate.configure(text=price)\n        portal.configure(text=primary[0], command=lambda: visit(primary[1]))\n        more.configure(text=secondary[0], command=lambda: visit(secondary[1]))\n\n    locations.bind('<<ComboboxSelected>>', update_offer)\n    update_offer()\n\n    model = card(right)\n    family = tk.StringVar(value=next(iter(SERIES)))\n    models = selector(model, 'Which vehicle series?', SERIES, family)\n    advice = wrapped(model, SERIES[family.get()], pady=(6, 12))\n    models.bind('<<ComboboxSelected>>', lambda _: advice.configure(text=SERIES[family.get()]))\n    wrapped(model, 'Before booking service', 'Title.TLabel', pady=(4, 5))\n    for i, line in enumerate((\n            'Ask the workshop to confirm the exact DME and the permitted repair by VIN.',\n            'For a replacement, ask whether BMW requires ECU validation. A subscription alone cannot authorize a repair.',\n            'Check the Windows PC, interface and network requirements with the workshop.'), 1):\n        wrapped(model, '%d.  %s' % (i, line), 'TLabel', pady=(4, 5))\n    ttk.Button(model, text='BMW system requirements',\n               command=lambda: visit(AOS + 'technical-requirements')).pack(anchor='w', padx=18, pady=(8, 16))\n    wrapped(page, 'Links open in your browser. Bimmhacks sends no VIN, reports or credentials to BMW.',\n            foreground=INK, background=BG, padx=2)\n"
+          ]
+        ],
+        "2d681c8c53daa1d0e2e9fa77f37da7fbf7d8dce37bc368cbbf2bdc0ad0b9aa10": [
+          [
+            33,
+            34,
+            "    from desktop_ui import ACCENT, BG, CHIP_BG, INK, PANEL, card, font, two_up, wrap_to_width, wrapped\n"
+          ],
+          [
+            59,
+            60,
+            "    wrap_to_width(rate, 26)\n"
+          ]
+        ]
+      }
+    },
+    "installer/obd_reports.py": {
+      "target": "965262aac4850a20271c330611af3c80cef2f9e68c892041ce23e57d36167f79",
+      "from": {
+        "missing": [
+          [
+            0,
+            0,
+            "\"\"\"Read-only review of local, single-module diagnostic reports and MGU snapshots.\"\"\"\nimport json\nfrom pathlib import Path\nimport re\n\nFIELDS = ('vin', 'engine', 'chassis', 'generation', 'prg')\nMAX_SIZE = 4 * 1024 * 1024\nMAX_CODES = 5000\nVIN = re.compile(r'[A-HJ-NPR-Z0-9]{17}', re.ASCII | re.IGNORECASE)\nCODE = re.compile(r'(?:[PCBU][0-3][0-9A-F]{3}(?:-[0-9A-F]{2})?|[0-9A-F]{6})')\nALIASES = {'enginecode': 'engine', 'chassiscode': 'chassis', 'dmegeneration': 'generation',\n           'programid': 'prg', 'ecu': 'module', 'dtc': 'dtcs', 'faultcodes': 'fault_codes'}\nCODE_KEYS = ('dtcs', 'faults', 'fault_codes')\n\n\ndef _label(key):\n    key = re.sub(r'[ _-]', '', key.strip().lower())\n    return ALIASES.get(key, key)\n\n\ndef _fields(items):\n    result = {}\n    for key, value in items:\n        key = key.lower()\n        if key in result:\n            raise ValueError('Duplicate JSON field. Check the report export.')\n        result[key] = value\n    return result\n\n\ndef _normalise(fields):\n    result = {}\n    for label, value in fields.items():\n        name = _label(label)\n        if name in result:\n            raise ValueError('Repeated field. Export a single module at a time.')\n        result[name] = value\n    return result\n\n\ndef _split_codes(value):\n    if value.strip().lower() == 'none':\n        return []\n    return re.split(r'[,;\\s]+', value.strip(), maxsplit=MAX_CODES)\n\n\ndef _plain_text(text):\n    fields = {}\n    repeated = False\n    for line in text.splitlines():\n        parts = re.split('[:=]', line, maxsplit=1)\n        if len(parts) != 2:\n            continue\n        label, value = parts\n        key = _label(label)\n        if key not in FIELDS + CODE_KEYS + ('module', 'tool'):\n            continue\n        if key in fields and not (repeated and label.strip().lower() == 'dtc'):\n            raise ValueError('Repeated field. Choose a single-module report.')\n        if key in CODE_KEYS:\n            codes = _split_codes(value)\n            if key in fields and (not fields[key] or not codes):\n                raise ValueError('Conflicting fault lists in this report.')\n            fields.setdefault(key, []).extend(codes)\n            if len(fields[key]) > MAX_CODES:\n                raise ValueError('Choose a report with up to 5,000 codes.')\n            repeated = label.strip().lower() == 'dtc'\n        else:\n            fields[key] = value.strip()\n    return fields\n\n\ndef _text(value, label):\n    if not isinstance(value, str) or not value.strip() or len(value) > 150 or not value.isprintable():\n        raise ValueError('Invalid %s in this report.' % label)\n    return value.strip()\n\n\ndef _identifier(report, vehicle, key):\n    values = [_text(source[key], key) for source in (report, vehicle) if source.get(key) is not None]\n    if key in ('vin', 'module'):\n        values = [v.upper() for v in values]\n    if len(set(values)) > 1:\n        raise ValueError('Conflicting %s fields. Choose a single vehicle and module.' % key.upper())\n    value = values[0] if values else ''\n    if key == 'vin' and value and not VIN.fullmatch(value):\n        raise ValueError('Check the 17-character VIN in the report.')\n    if key != 'vin' and VIN.search(value):\n        raise ValueError('Unexpected vehicle identifier outside the VIN field.')\n    if key == 'module' and value in ('UNKNOWN', 'NONE', 'N/A', '-', 'ALL', 'MULTIPLE', 'VARIOUS'):\n        return ''\n    return value\n\n\ndef _faults(report, identity):\n    keys = [key for key in CODE_KEYS if key in report]\n    if len(keys) > 1:\n        raise ValueError('Conflicting fault lists. Choose a single-module report.')\n    if not keys or report[keys[0]] is None:\n        return None  # Missing data must never be presented as an empty scan.\n    items = report[keys[0]]\n    if keys[0] == 'dtcs' and isinstance(items, str):\n        items = _split_codes(items)\n    if not isinstance(items, list) or len(items) > MAX_CODES:\n        raise ValueError('Choose a list of up to 5,000 fault codes.')\n    codes = set()\n    for item in items:\n        if isinstance(item, dict):\n            record = _normalise(item)\n            for key in ('vin', 'module'):\n                if key in record and _identifier(record, {}, key) != identity[key]:\n                    raise ValueError('A fault belongs to a different VIN or module. Export a single module.')\n            item = record.get('code')\n        code = _text(item, 'fault code').upper()\n        if not CODE.fullmatch(code):\n            raise ValueError('Expected a diagnostic code such as P0300 or 480A01. Check the export.')\n        codes.add(code)\n    return codes\n\n\ndef load_report(path):\n    path = Path(path)\n    kind = path.suffix.lower()\n    if kind not in ('.txt', '.json') or not path.is_file():\n        raise ValueError('Choose a single-module TXT scan, JSON report or Bimmhacks backup JSON.')\n    with path.open('rb') as stream:\n        data = stream.read(MAX_SIZE + 1)\n    if len(data) > MAX_SIZE:\n        raise ValueError('Choose a report up to 4 MiB.')\n    try:\n        text = data.decode('utf-8-sig')\n        if '\\0' in text:\n            raise ValueError('Choose a UTF-8 text export.')\n        report = _plain_text(text) if kind == '.txt' else json.loads(text, object_pairs_hook=_fields)\n    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:\n        raise ValueError('Check the report format and UTF-8 encoding.') from error\n    if not isinstance(report, dict):\n        raise ValueError('Choose a single JSON report with vehicle details.')\n    report = _normalise(report)\n    if not isinstance(report.get('vehicle', {}), dict):\n        raise ValueError('Expected one vehicle record.')\n    vehicle = _normalise(report.get('vehicle', {}))\n    if any(k in vehicle for k in CODE_KEYS):\n        raise ValueError('Put a single fault list at the top level of the report.')\n    result = {field: _identifier(report, vehicle, field) for field in FIELDS + ('module',)}\n    if isinstance(report.get('tool'), str) and report['tool'].strip().lower() == 'bimmhacks coding backup':\n        if result['module'] and result['module'] != 'MGU':\n            raise ValueError('This Bimmhacks head-unit backup has a conflicting module label.')\n        result['module'] = 'MGU'\n    result['codes'] = _faults(report, result)\n    if result['codes'] is None and not any(result[k] for k in ('module', 'engine', 'chassis', 'generation', 'prg')):\n        raise ValueError('No diagnostic details found. Check the report format.')\n    return result\n\n\ndef missing_data(report):\n    if report['codes'] is None:\n        return 'Fault data was not recorded. The fault count is unknown.'\n    if not report['vin'] or not report['module']:\n        return 'Comparison requires a VIN and a module in both reports.'\n    return ''\n\n\ndef compare_reports(first, second):\n    if first['vin'] != second['vin']:\n        raise ValueError('The VINs differ. Choose reports from the same vehicle.')\n    for report in (first, second):\n        issue = missing_data(report)\n        if issue:\n            raise ValueError(issue)\n    if first['module'] != second['module']:\n        raise ValueError('The modules differ. Compare two scans of the same control unit.')\n    before, after = first['codes'], second['codes']\n    return [('New', after - before), ('In both', before & after), ('Only in first', before - after)]\n\n\ndef report_panel(page, current_vin):\n    import tkinter as tk\n    from tkinter import filedialog, messagebox, ttk\n    from desktop_ui import PANEL, card, two_up, wrapped\n\n    reports, labels, details, paths = [None, None], [], [], [None, None]\n    window = page.winfo_toplevel()\n\n    def select(index, filename=None):\n        if filename is None:\n            filename = filedialog.askopenfilename(parent=window, title='Choose a diagnostic report',\n                                                   filetypes=[('Diagnostic reports', ('*.json', '*.txt'))])\n        if not filename:\n            return\n        # Replacing either report invalidates the previous comparison, even on a read error.\n        clear(index)\n        try:\n            report = load_report(filename)\n            selected = current_vin().strip().upper()\n            if selected and report['vin'] and selected != report['vin']:\n                raise ValueError('The VIN differs from Vehicle details. Check the vehicle on One-click.')\n            if index:\n                if paths[0].samefile(filename):\n                    raise ValueError('Choose a different file for the second report.')\n                compare_reports(reports[0], report)\n        except (OSError, ValueError) as error:\n            messagebox.showerror('OBD Reports', 'Could not open the file.' if isinstance(error, OSError)\n                                 else str(error), parent=window)\n            return\n        reports[index], paths[index] = report, Path(filename)\n        labels[index].configure(text=VIN.sub('[VIN]', paths[index].name))\n        rows = ['Module    ' + (report['module'] or 'Unknown')]\n        rows.extend('%s    %s' % (key.upper() if key == 'prg' else key.title(), report[key])\n                    for key in FIELDS if key != 'vin' and report[key])\n        rows.append('VIN supplied' if report['vin'] else 'VIN missing')\n        details[index].configure(text='\\n'.join(rows))\n        show()\n\n    def clear(start=0):\n        for i in range(start, 2):\n            reports[i] = paths[i] = None\n            labels[i].configure(text='No report selected')\n            details[i].configure(text='Open a TXT or JSON scan, or select View faults on a One-click backup.'\n                                 if not i else 'Optional. Compare a later scan of the same VIN and module.')\n        show()\n\n    def show():\n        table.delete(*table.get_children())\n        first, second = reports\n        choose_second.state(['!disabled' if first and not missing_data(first) else 'disabled'])\n        if second:\n            groups = compare_reports(first, second)\n            text = 'VIN and module match   ·   ' + '   ·   '.join('%d %s' % (len(c), label.lower()) for label, c in groups)\n        elif first:\n            groups = [('First report', first['codes'] or ())]\n            text = '' if first['codes'] is None else '%d distinct codes. ' % len(first['codes'])\n            text += missing_data(first)\n        else:\n            groups = []\n            text = 'Open a saved report to see its fault codes.'\n        summary.configure(text=text)\n        for label, codes in groups:\n            for code in sorted(codes):\n                table.insert('', 'end', values=(code, label))\n\n    for i, parent in enumerate(two_up(page)):\n        panel = card(parent)\n        wrapped(panel, 'First report' if not i else 'Second report', 'Title.TLabel', pady=(14, 4))\n        labels.append(wrapped(panel, style='Kicker.TLabel'))\n        details.append(wrapped(panel, pady=(5, 8)))\n        choose = ttk.Button(panel, text='Open first report…' if not i else 'Open second report…',\n                            command=lambda i=i: select(i), style='TButton' if i else 'Accent.TButton')\n        choose.pack(anchor='w', padx=18, pady=(6, 16))\n    choose_second = choose\n    panel = card(page)\n    wrapped(panel, 'Fault codes', 'Title.TLabel', pady=(14, 3))\n    summary = wrapped(panel, pady=(0, 8))\n    frame = tk.Frame(panel, bg=PANEL)\n    frame.pack(fill='x', padx=18)\n    table = ttk.Treeview(frame, columns=('code', 'status'), show='headings', height=6)\n    table.heading('code', text='Code', anchor='w')\n    table.heading('status', text='Reported in', anchor='w')\n    scroll = ttk.Scrollbar(frame, command=table.yview)\n    table.configure(yscrollcommand=scroll.set)\n    scroll.pack(side='right', fill='y')\n    table.pack(side='left', fill='x', expand=True)\n    wrapped(panel, 'A code missing from a later scan does not prove the issue is fixed.', 'Small.TLabel', pady=(8, 4))\n    ttk.Button(panel, text='Clear reports', command=clear).pack(anchor='w', padx=18, pady=(6, 14))\n    clear()\n    return clear, lambda path: select(0, path)\n"
+          ]
+        ],
+        "4e23ee2aab2e1d669443adcabe847b2b3ebd3c27a73d630b9553e8fb979768ac": [
+          [
+            0,
+            1,
+            "\"\"\"Read-only review of local, single-module diagnostic reports and MGU snapshots.\"\"\"\n"
+          ],
+          [
+            4,
+            5,
+            ""
+          ],
+          [
+            6,
+            14,
+            "FIELDS = ('vin', 'engine', 'chassis', 'generation', 'prg')\nMAX_SIZE = 4 * 1024 * 1024\nMAX_CODES = 5000\nVIN = re.compile(r'[A-HJ-NPR-Z0-9]{17}', re.ASCII | re.IGNORECASE)\nCODE = re.compile(r'(?:[PCBU][0-3][0-9A-F]{3}(?:-[0-9A-F]{2})?|[0-9A-F]{6})')\nALIASES = {'enginecode': 'engine', 'chassiscode': 'chassis', 'dmegeneration': 'generation',\n           'programid': 'prg', 'ecu': 'module', 'dtc': 'dtcs', 'faultcodes': 'fault_codes'}\nCODE_KEYS = ('dtcs', 'faults', 'fault_codes')\n"
+          ],
+          [
+            16,
+            24,
+            "def _label(key):\n    key = re.sub(r'[ _-]', '', key.strip().lower())\n    return ALIASES.get(key, key)\n"
+          ],
+          [
+            26,
+            41,
+            "def _fields(items):\n    result = {}\n    for key, value in items:\n        key = key.lower()\n        if key in result:\n            raise ValueError('Duplicate JSON field. Check the report export.')\n        result[key] = value\n    return result\n"
+          ],
+          [
+            43,
+            83,
+            "def _normalise(fields):\n    result = {}\n    for label, value in fields.items():\n        name = _label(label)\n        if name in result:\n            raise ValueError('Repeated field. Export a single module at a time.')\n        result[name] = value\n    return result\n"
+          ],
+          [
+            85,
+            86,
+            "def _split_codes(value):\n    if value.strip().lower() == 'none':\n        return []\n    return re.split(r'[,;\\s]+', value.strip(), maxsplit=MAX_CODES)\n\n\ndef _plain_text(text):\n    fields = {}\n    repeated = False\n    for line in text.splitlines():\n        parts = re.split('[:=]', line, maxsplit=1)\n        if len(parts) != 2:\n            continue\n        label, value = parts\n        key = _label(label)\n        if key not in FIELDS + CODE_KEYS + ('module', 'tool'):\n            continue\n        if key in fields and not (repeated and label.strip().lower() == 'dtc'):\n            raise ValueError('Repeated field. Choose a single-module report.')\n        if key in CODE_KEYS:\n            codes = _split_codes(value)\n            if key in fields and (not fields[key] or not codes):\n                raise ValueError('Conflicting fault lists in this report.')\n            fields.setdefault(key, []).extend(codes)\n            if len(fields[key]) > MAX_CODES:\n                raise ValueError('Choose a report with up to 5,000 codes.')\n            repeated = label.strip().lower() == 'dtc'\n        else:\n            fields[key] = value.strip()\n    return fields\n\n\ndef _text(value, label):\n    if not isinstance(value, str) or not value.strip() or len(value) > 150 or not value.isprintable():\n        raise ValueError('Invalid %s in this report.' % label)\n    return value.strip()\n\n\ndef _identifier(report, vehicle, key):\n    values = [_text(source[key], key) for source in (report, vehicle) if source.get(key) is not None]\n    if key in ('vin', 'module'):\n        values = [v.upper() for v in values]\n    if len(set(values)) > 1:\n        raise ValueError('Conflicting %s fields. Choose a single vehicle and module.' % key.upper())\n    value = values[0] if values else ''\n    if key == 'vin' and value and not VIN.fullmatch(value):\n        raise ValueError('Check the 17-character VIN in the report.')\n    if key != 'vin' and VIN.search(value):\n        raise ValueError('Unexpected vehicle identifier outside the VIN field.')\n    if key == 'module' and value in ('UNKNOWN', 'NONE', 'N/A', '-', 'ALL', 'MULTIPLE', 'VARIOUS'):\n        return ''\n    return value\n\n\ndef _faults(report, identity):\n    keys = [key for key in CODE_KEYS if key in report]\n    if len(keys) > 1:\n        raise ValueError('Conflicting fault lists. Choose a single-module report.')\n    if not keys or report[keys[0]] is None:\n        return None  # Missing data must never be presented as an empty scan.\n    items = report[keys[0]]\n    if keys[0] == 'dtcs' and isinstance(items, str):\n        items = _split_codes(items)\n    if not isinstance(items, list) or len(items) > MAX_CODES:\n        raise ValueError('Choose a list of up to 5,000 fault codes.')\n    codes = set()\n    for item in items:\n        if isinstance(item, dict):\n            record = _normalise(item)\n            for key in ('vin', 'module'):\n                if key in record and _identifier(record, {}, key) != identity[key]:\n                    raise ValueError('A fault belongs to a different VIN or module. Export a single module.')\n            item = record.get('code')\n        code = _text(item, 'fault code').upper()\n        if not CODE.fullmatch(code):\n            raise ValueError('Expected a diagnostic code such as P0300 or 480A01. Check the export.')\n        codes.add(code)\n    return codes\n\n\ndef load_report(path):\n"
+          ],
+          [
+            87,
+            90,
+            "    kind = path.suffix.lower()\n    if kind not in ('.txt', '.json') or not path.is_file():\n        raise ValueError('Choose a single-module TXT scan, JSON report or Bimmhacks backup JSON.')\n"
+          ],
+          [
+            91,
+            94,
+            "        data = stream.read(MAX_SIZE + 1)\n    if len(data) > MAX_SIZE:\n        raise ValueError('Choose a report up to 4 MiB.')\n"
+          ],
+          [
+            97,
+            106,
+            "            raise ValueError('Choose a UTF-8 text export.')\n        report = _plain_text(text) if kind == '.txt' else json.loads(text, object_pairs_hook=_fields)\n"
+          ],
+          [
+            107,
+            109,
+            "        raise ValueError('Check the report format and UTF-8 encoding.') from error\n    if not isinstance(report, dict):\n        raise ValueError('Choose a single JSON report with vehicle details.')\n    report = _normalise(report)\n    if not isinstance(report.get('vehicle', {}), dict):\n        raise ValueError('Expected one vehicle record.')\n    vehicle = _normalise(report.get('vehicle', {}))\n    if any(k in vehicle for k in CODE_KEYS):\n        raise ValueError('Put a single fault list at the top level of the report.')\n    result = {field: _identifier(report, vehicle, field) for field in FIELDS + ('module',)}\n    if isinstance(report.get('tool'), str) and report['tool'].strip().lower() == 'bimmhacks coding backup':\n        if result['module'] and result['module'] != 'MGU':\n            raise ValueError('This Bimmhacks head-unit backup has a conflicting module label.')\n        result['module'] = 'MGU'\n    result['codes'] = _faults(report, result)\n    if result['codes'] is None and not any(result[k] for k in ('module', 'engine', 'chassis', 'generation', 'prg')):\n        raise ValueError('No diagnostic details found. Check the report format.')\n    return result\n"
+          ],
+          [
+            111,
+            121,
+            "def missing_data(report):\n    if report['codes'] is None:\n        return 'Fault data was not recorded. The fault count is unknown.'\n    if not report['vin'] or not report['module']:\n        return 'Comparison requires a VIN and a module in both reports.'\n    return ''\n"
+          ],
+          [
+            123,
+            128,
+            "def compare_reports(first, second):\n    if first['vin'] != second['vin']:\n        raise ValueError('The VINs differ. Choose reports from the same vehicle.')\n    for report in (first, second):\n        issue = missing_data(report)\n        if issue:\n            raise ValueError(issue)\n    if first['module'] != second['module']:\n        raise ValueError('The modules differ. Compare two scans of the same control unit.')\n    before, after = first['codes'], second['codes']\n    return [('New', after - before), ('In both', before & after), ('Only in first', before - after)]\n"
+          ],
+          [
+            129,
+            149,
+            ""
+          ],
+          [
+            150,
+            158,
+            "def report_panel(page, current_vin):\n    import tkinter as tk\n    from tkinter import filedialog, messagebox, ttk\n    from desktop_ui import PANEL, card, two_up, wrapped\n"
+          ],
+          [
+            159,
+            169,
+            "    reports, labels, details, paths = [None, None], [], [], [None, None]\n    window = page.winfo_toplevel()\n"
+          ],
+          [
+            170,
+            174,
+            "    def select(index, filename=None):\n        if filename is None:\n            filename = filedialog.askopenfilename(parent=window, title='Choose a diagnostic report',\n                                                   filetypes=[('Diagnostic reports', ('*.json', '*.txt'))])\n        if not filename:\n            return\n        # Replacing either report invalidates the previous comparison, even on a read error.\n        clear(index)\n        try:\n            report = load_report(filename)\n            selected = current_vin().strip().upper()\n            if selected and report['vin'] and selected != report['vin']:\n                raise ValueError('The VIN differs from Vehicle details. Check the vehicle on One-click.')\n            if index:\n                if paths[0].samefile(filename):\n                    raise ValueError('Choose a different file for the second report.')\n                compare_reports(reports[0], report)\n        except (OSError, ValueError) as error:\n            messagebox.showerror('OBD Reports', 'Could not open the file.' if isinstance(error, OSError)\n                                 else str(error), parent=window)\n            return\n        reports[index], paths[index] = report, Path(filename)\n        labels[index].configure(text=VIN.sub('[VIN]', paths[index].name))\n        rows = ['Module    ' + (report['module'] or 'Unknown')]\n        rows.extend('%s    %s' % (key.upper() if key == 'prg' else key.title(), report[key])\n                    for key in FIELDS if key != 'vin' and report[key])\n        rows.append('VIN supplied' if report['vin'] else 'VIN missing')\n        details[index].configure(text='\\n'.join(rows))\n        show()\n"
+          ],
+          [
+            175,
+            179,
+            "    def clear(start=0):\n        for i in range(start, 2):\n            reports[i] = paths[i] = None\n            labels[i].configure(text='No report selected')\n            details[i].configure(text='Open a TXT or JSON scan, or select View faults on a One-click backup.'\n                                 if not i else 'Optional. Compare a later scan of the same VIN and module.')\n        show()\n"
+          ],
+          [
+            180,
+            184,
+            "    def show():\n        table.delete(*table.get_children())\n        first, second = reports\n        choose_second.state(['!disabled' if first and not missing_data(first) else 'disabled'])\n        if second:\n            groups = compare_reports(first, second)\n            text = 'VIN and module match   ·   ' + '   ·   '.join('%d %s' % (len(c), label.lower()) for label, c in groups)\n        elif first:\n            groups = [('First report', first['codes'] or ())]\n            text = '' if first['codes'] is None else '%d distinct codes. ' % len(first['codes'])\n            text += missing_data(first)\n        else:\n            groups = []\n            text = 'Open a saved report to see its fault codes.'\n        summary.configure(text=text)\n        for label, codes in groups:\n            for code in sorted(codes):\n                table.insert('', 'end', values=(code, label))\n"
+          ],
+          [
+            185,
+            224,
+            "    for i, parent in enumerate(two_up(page)):\n        panel = card(parent)\n        wrapped(panel, 'First report' if not i else 'Second report', 'Title.TLabel', pady=(14, 4))\n        labels.append(wrapped(panel, style='Kicker.TLabel'))\n        details.append(wrapped(panel, pady=(5, 8)))\n        choose = ttk.Button(panel, text='Open first report…' if not i else 'Open second report…',\n                            command=lambda i=i: select(i), style='TButton' if i else 'Accent.TButton')\n        choose.pack(anchor='w', padx=18, pady=(6, 16))\n    choose_second = choose\n    panel = card(page)\n    wrapped(panel, 'Fault codes', 'Title.TLabel', pady=(14, 3))\n    summary = wrapped(panel, pady=(0, 8))\n    frame = tk.Frame(panel, bg=PANEL)\n    frame.pack(fill='x', padx=18)\n    table = ttk.Treeview(frame, columns=('code', 'status'), show='headings', height=6)\n    table.heading('code', text='Code', anchor='w')\n    table.heading('status', text='Reported in', anchor='w')\n    scroll = ttk.Scrollbar(frame, command=table.yview)\n    table.configure(yscrollcommand=scroll.set)\n    scroll.pack(side='right', fill='y')\n    table.pack(side='left', fill='x', expand=True)\n    wrapped(panel, 'A code missing from a later scan does not prove the issue is fixed.', 'Small.TLabel', pady=(8, 4))\n    ttk.Button(panel, text='Clear reports', command=clear).pack(anchor='w', padx=18, pady=(6, 14))\n    clear()\n    return clear, lambda path: select(0, path)\n"
+          ]
+        ],
+        "bca8a1b44870f924a45553eef817ef455d4311d4161d6b78e679f25a84d0006a": [
+          [
+            0,
+            1,
+            "\"\"\"Read-only review of local, single-module diagnostic reports and MGU snapshots.\"\"\"\n"
+          ],
+          [
+            2,
+            2,
+            "from pathlib import Path\n"
+          ],
+          [
+            6,
+            6,
+            "MAX_CODES = 5000\nVIN = re.compile(r'[A-HJ-NPR-Z0-9]{17}', re.ASCII | re.IGNORECASE)\nCODE = re.compile(r'(?:[PCBU][0-3][0-9A-F]{3}(?:-[0-9A-F]{2})?|[0-9A-F]{6})')\nALIASES = {'enginecode': 'engine', 'chassiscode': 'chassis', 'dmegeneration': 'generation',\n           'programid': 'prg', 'ecu': 'module', 'dtc': 'dtcs', 'faultcodes': 'fault_codes'}\nCODE_KEYS = ('dtcs', 'faults', 'fault_codes')\n\n\ndef _label(key):\n    key = re.sub(r'[ _-]', '', key.strip().lower())\n    return ALIASES.get(key, key)\n"
+          ],
+          [
+            18,
+            18,
+            "def _normalise(fields):\n    result = {}\n    for label, value in fields.items():\n        name = _label(label)\n        if name in result:\n            raise ValueError('Repeated field. Export a single module at a time.')\n        result[name] = value\n    return result\n\n\ndef _split_codes(value):\n    if value.strip().lower() == 'none':\n        return []\n    return re.split(r'[,;\\s]+', value.strip(), maxsplit=MAX_CODES)\n\n\ndef _plain_text(text):\n    fields = {}\n    repeated = False\n    for line in text.splitlines():\n        parts = re.split('[:=]', line, maxsplit=1)\n        if len(parts) != 2:\n            continue\n        label, value = parts\n        key = _label(label)\n        if key not in FIELDS + CODE_KEYS + ('module', 'tool'):\n            continue\n        if key in fields and not (repeated and label.strip().lower() == 'dtc'):\n            raise ValueError('Repeated field. Choose a single-module report.')\n        if key in CODE_KEYS:\n            codes = _split_codes(value)\n            if key in fields and (not fields[key] or not codes):\n                raise ValueError('Conflicting fault lists in this report.')\n            fields.setdefault(key, []).extend(codes)\n            if len(fields[key]) > MAX_CODES:\n                raise ValueError('Choose a report with up to 5,000 codes.')\n            repeated = label.strip().lower() == 'dtc'\n        else:\n            fields[key] = value.strip()\n    return fields\n\n\n"
+          ],
+          [
+            19,
+            20,
+            "    if not isinstance(value, str) or not value.strip() or len(value) > 150 or not value.isprintable():\n"
+          ],
+          [
+            24,
+            24,
+            "def _identifier(report, vehicle, key):\n    values = [_text(source[key], key) for source in (report, vehicle) if source.get(key) is not None]\n    if key in ('vin', 'module'):\n        values = [v.upper() for v in values]\n    if len(set(values)) > 1:\n        raise ValueError('Conflicting %s fields. Choose a single vehicle and module.' % key.upper())\n    value = values[0] if values else ''\n    if key == 'vin' and value and not VIN.fullmatch(value):\n        raise ValueError('Check the 17-character VIN in the report.')\n    if key != 'vin' and VIN.search(value):\n        raise ValueError('Unexpected vehicle identifier outside the VIN field.')\n    if key == 'module' and value in ('UNKNOWN', 'NONE', 'N/A', '-', 'ALL', 'MULTIPLE', 'VARIOUS'):\n        return ''\n    return value\n\n\ndef _faults(report, identity):\n    keys = [key for key in CODE_KEYS if key in report]\n    if len(keys) > 1:\n        raise ValueError('Conflicting fault lists. Choose a single-module report.')\n    if not keys or report[keys[0]] is None:\n        return None  # Missing data must never be presented as an empty scan.\n    items = report[keys[0]]\n    if keys[0] == 'dtcs' and isinstance(items, str):\n        items = _split_codes(items)\n    if not isinstance(items, list) or len(items) > MAX_CODES:\n        raise ValueError('Choose a list of up to 5,000 fault codes.')\n    codes = set()\n    for item in items:\n        if isinstance(item, dict):\n            record = _normalise(item)\n            for key in ('vin', 'module'):\n                if key in record and _identifier(record, {}, key) != identity[key]:\n                    raise ValueError('A fault belongs to a different VIN or module. Export a single module.')\n            item = record.get('code')\n        code = _text(item, 'fault code').upper()\n        if not CODE.fullmatch(code):\n            raise ValueError('Expected a diagnostic code such as P0300 or 480A01. Check the export.')\n        codes.add(code)\n    return codes\n\n\n"
+          ],
+          [
+            25,
+            26,
+            "    path = Path(path)\n    kind = path.suffix.lower()\n    if kind not in ('.txt', '.json') or not path.is_file():\n        raise ValueError('Choose a single-module TXT scan, JSON report or Bimmhacks backup JSON.')\n    with path.open('rb') as stream:\n"
+          ],
+          [
+            28,
+            54,
+            "        raise ValueError('Choose a report up to 4 MiB.')\n    try:\n        text = data.decode('utf-8-sig')\n        if '\\0' in text:\n            raise ValueError('Choose a UTF-8 text export.')\n        report = _plain_text(text) if kind == '.txt' else json.loads(text, object_pairs_hook=_fields)\n    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:\n        raise ValueError('Check the report format and UTF-8 encoding.') from error\n    if not isinstance(report, dict):\n        raise ValueError('Choose a single JSON report with vehicle details.')\n    report = _normalise(report)\n    if not isinstance(report.get('vehicle', {}), dict):\n        raise ValueError('Expected one vehicle record.')\n    vehicle = _normalise(report.get('vehicle', {}))\n    if any(k in vehicle for k in CODE_KEYS):\n        raise ValueError('Put a single fault list at the top level of the report.')\n    result = {field: _identifier(report, vehicle, field) for field in FIELDS + ('module',)}\n    if isinstance(report.get('tool'), str) and report['tool'].strip().lower() == 'bimmhacks coding backup':\n        if result['module'] and result['module'] != 'MGU':\n            raise ValueError('This Bimmhacks head-unit backup has a conflicting module label.')\n        result['module'] = 'MGU'\n    result['codes'] = _faults(report, result)\n    if result['codes'] is None and not any(result[k] for k in ('module', 'engine', 'chassis', 'generation', 'prg')):\n        raise ValueError('No diagnostic details found. Check the report format.')\n"
+          ],
+          [
+            55,
+            55,
+            "\n\ndef missing_data(report):\n    if report['codes'] is None:\n        return 'Fault data was not recorded. The fault count is unknown.'\n    if not report['vin'] or not report['module']:\n        return 'Comparison requires a VIN and a module in both reports.'\n    return ''\n"
+          ],
+          [
+            59,
+            60,
+            "        raise ValueError('The VINs differ. Choose reports from the same vehicle.')\n    for report in (first, second):\n        issue = missing_data(report)\n        if issue:\n            raise ValueError(issue)\n    if first['module'] != second['module']:\n        raise ValueError('The modules differ. Compare two scans of the same control unit.')\n"
+          ],
+          [
+            67,
+            68,
+            ""
+          ],
+          [
+            71,
+            71,
+            "    window = page.winfo_toplevel()\n"
+          ],
+          [
+            72,
+            74,
+            "    def select(index, filename=None):\n        if filename is None:\n            filename = filedialog.askopenfilename(parent=window, title='Choose a diagnostic report',\n                                                   filetypes=[('Diagnostic reports', ('*.json', '*.txt'))])\n"
+          ],
+          [
+            76,
+            76,
+            "        # Replacing either report invalidates the previous comparison, even on a read error.\n        clear(index)\n"
+          ],
+          [
+            79,
+            80,
+            "            if selected and report['vin'] and selected != report['vin']:\n"
+          ],
+          [
+            85,
+            87,
+            "        except (OSError, ValueError) as error:\n            messagebox.showerror('OBD Reports', 'Could not open the file.' if isinstance(error, OSError)\n                                 else str(error), parent=window)\n"
+          ],
+          [
+            88,
+            90,
+            ""
+          ],
+          [
+            91,
+            94,
+            "        labels[index].configure(text=VIN.sub('[VIN]', paths[index].name))\n        rows = ['Module    ' + (report['module'] or 'Unknown')]\n        rows.extend('%s    %s' % (key.upper() if key == 'prg' else key.title(), report[key])\n                    for key in FIELDS if key != 'vin' and report[key])\n        rows.append('VIN supplied' if report['vin'] else 'VIN missing')\n        details[index].configure(text='\\n'.join(rows))\n"
+          ],
+          [
+            96,
+            98,
+            "    def clear(start=0):\n        for i in range(start, 2):\n"
+          ],
+          [
+            100,
+            102,
+            "            details[i].configure(text='Open a TXT or JSON scan, or select View faults on a One-click backup.'\n                                 if not i else 'Optional. Compare a later scan of the same VIN and module.')\n"
+          ],
+          [
+            107,
+            108,
+            "        choose_second.state(['!disabled' if first and not missing_data(first) else 'disabled'])\n"
+          ],
+          [
+            110,
+            111,
+            "            text = 'VIN and module match   ·   ' + '   ·   '.join('%d %s' % (len(c), label.lower()) for label, c in groups)\n"
+          ],
+          [
+            112,
+            114,
+            "            groups = [('First report', first['codes'] or ())]\n            text = '' if first['codes'] is None else '%d distinct codes. ' % len(first['codes'])\n            text += missing_data(first)\n"
+          ],
+          [
+            116,
+            117,
+            "            text = 'Open a saved report to see its fault codes.'\n"
+          ],
+          [
+            146,
+            147,
+            "    return clear, lambda path: select(0, path)\n"
+          ]
+        ]
+      }
+    },
+    "installer/coding_backup.py": {
+      "target": "730e53e9fd94dcc9ca1ae79c0d9390f843e821086a27428ecbab4ae3f5666ce4",
+      "from": {
+        "1aa3d617827a1c5fe2be454c9159f2c45d3385b47b4452d5b373ff10972aa75a": [
+          [
+            39,
+            39,
+            "import hashlib\n"
+          ],
+          [
+            600,
+            602,
+            "    return validate_backup_files(backup_json, load_backup(backup_json), vin)\n\n\ndef validate_backup_files(backup_json, snap, vin):\n    \"\"\"Check all recorded CAFDs against the NCD set without contacting a vehicle.\"\"\"\n    if not VIN_RE.fullmatch((vin or '').upper()) or snap.get('vin') != vin.upper():\n"
+          ],
+          [
+            604,
+            605,
+            "    if snap.get('ncd_captured') is not True or protocol not in ('confirmed', 'external'):\n"
+          ],
+          [
+            606,
+            609,
+            "    expected = _backup_cafds(snap)\n    want = _coding_from_backup(snap)\n    if not expected or len(expected) != len(snap['cafd']):\n        raise CodingError('The backup has missing or ambiguous CAFD versions.')\n    if protocol == 'confirmed' and (not want or expected != {_coding_cafd(snap)}):\n        raise CodingError('This capture does not cover every CAFD in the backup. Keep the original files.')\n    files = ncd_files(backup_json)\n    # Older external manifests did not list the exported file. Never accept an\n    # unlisted second file or hand an ambiguous directory to a coding tool.\n    declared = snap.get('ncd_files')\n    if declared is not None and not (protocol == 'external' and declared == []):\n        if not isinstance(declared, list) or not all(isinstance(name, str) for name in declared):\n            raise CodingError('Invalid NCD file list in the backup manifest.')\n        if sorted(declared) != [os.path.basename(p) for p in files]:\n            raise CodingError('The NCD file list differs from the backup manifest.')\n    hashes = snap.get('ncd_sha256')\n    if hashes is not None and (not isinstance(hashes, dict) or set(hashes) != {os.path.basename(p) for p in files}):\n        raise CodingError('The NCD checksums do not cover this file set.')\n    error = 'No intact .ncd set matches all saved CAFD versions and coding data. Keep the original backup.'\n    if len(files) != len(expected):\n        raise CodingError(error)\n    remaining = expected.copy()\n    for path in files:\n"
+          ],
+          [
+            610,
+            619,
+            "            with open(path, 'rb') as stream:\n                data = stream.read()\n            ncd = srec.parse_ncd(data.decode('ascii'))\n            if hashes is not None and hashlib.sha256(data).hexdigest() != hashes[os.path.basename(path)]:\n                raise CodingError('The NCD file has changed since capture. Keep the original backup.')\n        except (OSError, ValueError, srec.SrecError) as exc:\n            raise CodingError(error) from exc\n        pair = ncd['cafd_id'], ncd['version']\n        if pair not in remaining or not ncd['did_data'] or not ncd['record_count_verified']:\n            raise CodingError(error)\n        if want and pair == _coding_cafd(snap) and ncd['did_data'] != want:\n            raise CodingError(error)\n        remaining.remove(pair)\n    return protocol\n"
+          ]
+        ],
+        "d675d45c82252e65c3adcabcfb9f2758267c312914531c1635dee9ce64ee26e0": [
+          [
+            39,
+            39,
+            "import hashlib\n"
+          ],
+          [
+            600,
+            601,
+            "    return validate_backup_files(backup_json, load_backup(backup_json), vin)\n\n\ndef validate_backup_files(backup_json, snap, vin):\n    \"\"\"Check all recorded CAFDs against the NCD set without contacting a vehicle.\"\"\"\n"
+          ],
+          [
+            616,
+            620,
+            "    if declared is not None and not (protocol == 'external' and declared == []):\n        if not isinstance(declared, list) or not all(isinstance(name, str) for name in declared):\n            raise CodingError('Invalid NCD file list in the backup manifest.')\n        if sorted(declared) != [os.path.basename(p) for p in files]:\n            raise CodingError('The NCD file list differs from the backup manifest.')\n    hashes = snap.get('ncd_sha256')\n    if hashes is not None and (not isinstance(hashes, dict) or set(hashes) != {os.path.basename(p) for p in files}):\n        raise CodingError('The NCD checksums do not cover this file set.')\n"
+          ],
+          [
+            626,
+            628,
+            "            with open(path, 'rb') as stream:\n                data = stream.read()\n            ncd = srec.parse_ncd(data.decode('ascii'))\n            if hashes is not None and hashlib.sha256(data).hexdigest() != hashes[os.path.basename(path)]:\n                raise CodingError('The NCD file has changed since capture. Keep the original backup.')\n"
+          ]
+        ]
+      }
+    },
+    "docs/DME-SERVICES.md": {
+      "target": "942865fb8c62ed0b36efa4af7930d850c5c913b31b82e091068c4d061b8da1e7",
+      "from": {
+        "missing": [
+          [
+            0,
+            0,
+            "# DME service options for BMW owners and workshops\n\n**Bimmhacks cannot unlock a DME.** BMW documents factory programming, diagnostics and certain control unit replacement procedures. I found no public BMW interface, licensed third-party integration or vehicle list for unlocking an engine control unit in the sources below. No DME unlock price is established. A workshop should confirm the specific repair by VIN before anyone buys access.\n\nThe DME manages the engine. The MGU is the infotainment head unit. Restoring MGU coding or comparing fault codes provides no evidence about DME lock status. This tab does neither a lock check nor a vehicle write.\n\n## Choosing a service\n\n| Vehicle or operation | BMW service | Limits |\n| --- | --- | --- |\n| BMW F and G series and newer vehicles | ISTA diagnostics and factory programming | Check the individual control unit and supported measures in BMW's service system. |\n| BMW E series and MINI R series | ISTA/P programming | BMW specifies unmodified vehicles and trained technicians. Some older vehicles need a hardware adapter. |\n| Replacement control unit | ECU Validation where BMW requires it | The workshop must establish eligibility for that session. This does not authorize custom engine software. |\n| Another series or market | Ask the local BMW service provider to check the VIN and production date | No coverage inferred from iDrive version, engine family or the OBD report. |\n\nBMW's [TIS Site Features guide, sections 1 and 2](https://bmwtechinfo.bmwgroup.com/tisUI/assets/site_information.pdf) describes these applications. The table covers factory service only. There is no verified set of vehicles for a Bimmhacks DME unlock.\n\nThe [AOS Starter Guide](https://aos.bmwgroup.com/getting-started) also describes IRAP Next for technical support sessions requested by BMW, RITA for remote diagnostics and Connected RMI Services for customer-approved vehicle data and voice contacts. These services do not document a native DME unlock operation. ISTA programming requires the current ISTA Programming Client.\n\n## Access and costs\n\n| Region | Who can use the portal | Portal access prices observed on 27 December 2026 |\n| --- | --- | --- |\n| United States and Canada | Register with [BMW TIS](https://bmwtechinfo.bmwgroup.com/tisUI/). MINI and Rolls-Royce use separate accounts and subscriptions. | BMW TIS lists $32 for 24 hours, $270 for 30 days or $2,700 for a year. |\n| Other markets where available | [BMW AOS](https://aos.bmwgroup.com/getting-started) verifies workshop registration. Its licence covers eligible independent operators in the EEA and Switzerland and others qualifying under comparable rules or with BMW approval. | [Electrical Diagnosis & Programming](https://aos.bmwgroup.com/price-list) lists €9 per hour, €19 per day, €99 per week, €340 per month or €3,305 per year. Free registration alone does not include programming. |\n\nCheck the live portal before paying. Prices are for time-limited access. Equipment, local taxes, parts, labour and any additional approvals may cost extra. Ask the workshop about authorization for security-related work, including SERMI where applicable. Do not share account credentials.\n\nBMW's [technical requirements](https://aos.bmwgroup.com/technical-requirements) list a 64-bit Windows 10 or 11 Professional or Enterprise computer, a wired network, ICOM Next (recommended) or a compatible SAE J2534 pass-through device with drivers, and additional runtime and storage requirements. The Bimmhacks cable alone does not establish compatibility.\n\n## Integration decision\n\nThe desktop tab shows regional fees, a vehicle-series guide and links to public BMW pages. It uses no paid libraries, uploads no VIN or report, and collects no credentials. Opening a link uses the system browser. All authorization stays with the provider.\n\nBMW's [AOS conditions, sections 3–5](https://aos.bmwgroup.com/conditions-of-use) make the licence personal and non-transferable and prohibit automated extraction. A subscription does not grant redistribution rights. For a native integration, obtain a written provider agreement, supported operation and vehicle matrix, documented API and customer consent process, plus a test environment with verifiable outcomes. Until then, keep the feature informational.\n"
+          ]
+        ],
+        "e1b40855425b34a66d9bd70170b3c48dbe11df947b2c0da8d2b91c4b354abc21": [
+          [
+            11,
+            12,
+            "| BMW E series and MINI R series | ISTA/P programming | BMW specifies unmodified vehicles and trained technicians. Some older vehicles need a hardware adapter. |\n"
+          ],
+          [
+            16,
+            16,
+            "\nThe [AOS Starter Guide](https://aos.bmwgroup.com/getting-started) also describes IRAP Next for technical support sessions requested by BMW, RITA for remote diagnostics and Connected RMI Services for customer-approved vehicle data and voice contacts. These services do not document a native DME unlock operation. ISTA programming requires the current ISTA Programming Client.\n"
+          ]
+        ]
+      }
+    },
+    "CLIENT-GUIDE.md": {
+      "target": "44b198fb057f3ad94af6a4fed4d2e2e3e1689e4a27fc70538c3b3b21c59c8e32",
+      "from": {
+        "32bd571df8eeef4e68ed719457d94d41a8188bdf3ad0c3c0b27c68db8d092569": [
+          [
+            2,
+            4,
+            "Look for **v1.33.0** beside the Bimmhacks logo. The bundled simulation cannot authorize vehicle writes. Use a qualified workshop for recovery if the car cannot be verified.\n"
+          ],
+          [
+            14,
+            15,
+            "The desktop installer has eight tabs. **One-click**, **Root access** and **App Store** share the\n"
+          ],
+          [
+            17,
+            18,
+            "**Compare files**, **Remote Assistance**, **DME Services** and **OBD Reports** hide the connection panel and log.\n\n## DME Services\n\nChoose the country group and vehicle series to see the relevant BMW service information. BMW TIS and AOS charge for programming access. Bimmhacks stays free. This page cannot check or change the DME lock state. See [licensing, coverage and published fees](docs/DME-SERVICES.md).\n\n## OBD Reports\n\nTo review a head-unit backup, select it in **One-click → Backup & restore** and choose **View faults**.\nThe app opens its saved MGU fault list without contacting the vehicle. The backup remains unchanged.\n\nTo review diagnostic scans, open **OBD Reports → Open first report…** and choose a TXT or JSON file.\nChoose **Open second report…** to compare a different file. Both reports must identify the same VIN\nand module and contain explicit fault lists. The app checks any VIN you entered in **Vehicle details**\nand hides the full VIN on the reports page. Files stay on your computer.\n\n- **New** means the code appears only in the second scan.\n- **In both** means both scans list that code.\n- **Only in first** means the later scan omits that code. This alone cannot confirm a repair.\n\nAn empty list means the scan reported no codes. If fault data is missing, the count is unknown.\nYou can review partial vehicle details individually. Select **Clear reports** when finished.\nChanging the VIN also clears both reports.\n\n### Supported report formats\n\nUse UTF-8 files up to 4 MiB with one module and up to 5,000 code entries. The following two\nexamples can be saved separately and compared. They use simulated vehicle data.\n\n```text\nVIN: WBA12345678901234\nModule: DME\nEngine: B58\nChassis: G20\nDTCs: P0301, P0171\n```\n\n```json\n{\n  \"vehicle\": {\"vin\": \"WBA12345678901234\", \"module\": \"DME\", \"engine\": \"B58\", \"chassis\": \"G20\"},\n  \"dtcs\": [{\"code\": \"P0301\"}, \"P0302\"]\n}\n```\n\nTXT files also accept repeated `DTC` lines or `DTCs: none`. JSON vehicle fields can appear at\nthe top level or in `vehicle`. Use one top-level fault list named `dtcs`, `fault_codes` or `faults`.\nOptional fields include generation and PRG. Bimmhacks head-unit manifests identify their module as MGU.\nA DME scan and an MGU backup cannot be compared even if they share a VIN.\n"
+          ],
+          [
+            62,
+            62,
+            "**Recovering from a previous run?** Keep an independent copy of the original JSON, TXT report and matching NCD folder together. The JSON records the CAFD identifiers and versions. It does not contain BMW’s CAFD definition files. Keep any original files from your service tool separately.\n\n1. Check the VIN. Clear **Flash and enable SSH** and select **Restore saved coding**.\n2. Select the complete **pre-change** backup under **Backup & restore**. Confirm the filename in **Run all**. An authorized tool or signer is required. The desktop offers backup only if automatic restore is unavailable.\n3. One-click saves a separate backup of the current coding. An incomplete current capture, missing CAFD, different version or wrong VIN blocks changes. Keep both sets of files and contact an authorized workshop if recovery is blocked. A new snapshot cannot recreate lost custom coding.\n4. **NCD checked** confirms only the local backup. After a restart, verify the original coding and CAFD versions. The Store stays on hold if a restore is pending. With an external tool, check the vehicle in that tool after restart. Its success message alone never completes One-click recovery.\n\n"
+          ],
+          [
+            89,
+            90,
+            "   DONE    Back up coding - NCD checked (coding-backup-….json)\n"
+          ],
+          [
+            94,
+            95,
+            "   One-click checks the VIN, CAFD versions, NCD record counts and saved coding data before vehicle changes.\n   If a single native export covers only one of several recorded CAFDs, the files remain available for review and changes stop.\n"
+          ],
+          [
+            113,
+            114,
+            "| external | An external export covers the recorded CAFDs. Confirm its contents with the original tool. New external captures also store a checksum to detect changes to the file. |\n"
+          ]
+        ],
+        "1d23afc239752bd31b38672fac3a7028a15a475997679c948bf7606e7605a040": [
+          [
+            2,
+            4,
+            "Look for **v1.33.0** beside the Bimmhacks logo. The bundled simulation cannot authorize vehicle writes. Use a qualified workshop for recovery if the car cannot be verified.\n"
+          ],
+          [
+            14,
+            15,
+            "The desktop installer has eight tabs. **One-click**, **Root access** and **App Store** share the\n"
+          ],
+          [
+            17,
+            18,
+            "**Compare files**, **Remote Assistance**, **DME Services** and **OBD Reports** hide the connection panel and log.\n\n## DME Services\n\nChoose the country group and vehicle series to see the relevant BMW service information. BMW TIS and AOS charge for programming access. Bimmhacks stays free. This page cannot check or change the DME lock state. See [licensing, coverage and published fees](docs/DME-SERVICES.md).\n\n## OBD Reports\n\nTo review a head-unit backup, select it in **One-click → Backup & restore** and choose **View faults**.\nThe app opens its saved MGU fault list without contacting the vehicle. The backup remains unchanged.\n\nTo review diagnostic scans, open **OBD Reports → Open first report…** and choose a TXT or JSON file.\nChoose **Open second report…** to compare a different file. Both reports must identify the same VIN\nand module and contain explicit fault lists. The app checks any VIN you entered in **Vehicle details**\nand hides the full VIN on the reports page. Files stay on your computer.\n\n- **New** means the code appears only in the second scan.\n- **In both** means both scans list that code.\n- **Only in first** means the later scan omits that code. This alone cannot confirm a repair.\n\nAn empty list means the scan reported no codes. If fault data is missing, the count is unknown.\nYou can review partial vehicle details individually. Select **Clear reports** when finished.\nChanging the VIN also clears both reports.\n\n### Supported report formats\n\nUse UTF-8 files up to 4 MiB with one module and up to 5,000 code entries. The following two\nexamples can be saved separately and compared. They use simulated vehicle data.\n\n```text\nVIN: WBA12345678901234\nModule: DME\nEngine: B58\nChassis: G20\nDTCs: P0301, P0171\n```\n\n```json\n{\n  \"vehicle\": {\"vin\": \"WBA12345678901234\", \"module\": \"DME\", \"engine\": \"B58\", \"chassis\": \"G20\"},\n  \"dtcs\": [{\"code\": \"P0301\"}, \"P0302\"]\n}\n```\n\nTXT files also accept repeated `DTC` lines or `DTCs: none`. JSON vehicle fields can appear at\nthe top level or in `vehicle`. Use one top-level fault list named `dtcs`, `fault_codes` or `faults`.\nOptional fields include generation and PRG. Bimmhacks head-unit manifests identify their module as MGU.\nA DME scan and an MGU backup cannot be compared even if they share a VIN.\n"
+          ],
+          [
+            21,
+            50,
+            ""
+          ],
+          [
+            91,
+            91,
+            "**Recovering from a previous run?** Keep an independent copy of the original JSON, TXT report and matching NCD folder together. The JSON records the CAFD identifiers and versions. It does not contain BMW’s CAFD definition files. Keep any original files from your service tool separately.\n\n1. Check the VIN. Clear **Flash and enable SSH** and select **Restore saved coding**.\n2. Select the complete **pre-change** backup under **Backup & restore**. Confirm the filename in **Run all**. An authorized tool or signer is required. The desktop offers backup only if automatic restore is unavailable.\n3. One-click saves a separate backup of the current coding. An incomplete current capture, missing CAFD, different version or wrong VIN blocks changes. Keep both sets of files and contact an authorized workshop if recovery is blocked. A new snapshot cannot recreate lost custom coding.\n4. **NCD checked** confirms only the local backup. After a restart, verify the original coding and CAFD versions. The Store stays on hold if a restore is pending. With an external tool, check the vehicle in that tool after restart. Its success message alone never completes One-click recovery.\n\n"
+          ],
+          [
+            118,
+            119,
+            "   DONE    Back up coding - NCD checked (coding-backup-….json)\n"
+          ],
+          [
+            123,
+            124,
+            "   One-click checks the VIN, CAFD versions, NCD record counts and saved coding data before vehicle changes.\n   If a single native export covers only one of several recorded CAFDs, the files remain available for review and changes stop.\n"
+          ],
+          [
+            142,
+            143,
+            "| external | An external export covers the recorded CAFDs. Confirm its contents with the original tool. New external captures also store a checksum to detect changes to the file. |\n"
+          ]
+        ],
+        "d6227e3aacb170f89e67d97bec8ced192700a4d4129a22a91d72ca23cdd38a3a": [
+          [
+            2,
+            3,
+            "Look for **v1.33.0** beside the Bimmhacks logo. The bundled simulation cannot authorize vehicle writes. Use a qualified workshop for recovery if the car cannot be verified.\n"
+          ],
+          [
+            24,
+            25,
+            "To review a head-unit backup, select it in **One-click → Backup & restore** and choose **View faults**.\nThe app opens its saved MGU fault list without contacting the vehicle. The backup remains unchanged.\n"
+          ],
+          [
+            26,
+            27,
+            "To review diagnostic scans, open **OBD Reports → Open first report…** and choose a TXT or JSON file.\nChoose **Open second report…** to compare a different file. Both reports must identify the same VIN\nand module and contain explicit fault lists. The app checks any VIN you entered in **Vehicle details**\nand hides the full VIN on the reports page. Files stay on your computer.\n\n- **New** means the code appears only in the second scan.\n- **In both** means both scans list that code.\n- **Only in first** means the later scan omits that code. This alone cannot confirm a repair.\n\nAn empty list means the scan reported no codes. If fault data is missing, the count is unknown.\nYou can review partial vehicle details individually. Select **Clear reports** when finished.\nChanging the VIN also clears both reports.\n\n### Supported report formats\n\nUse UTF-8 files up to 4 MiB with one module and up to 5,000 code entries. The following two\nexamples can be saved separately and compared. They use simulated vehicle data.\n\n```text\nVIN: WBA12345678901234\nModule: DME\nEngine: B58\nChassis: G20\nDTCs: P0301, P0171\n```\n"
+          ],
+          [
+            30,
+            36,
+            "  \"vehicle\": {\"vin\": \"WBA12345678901234\", \"module\": \"DME\", \"engine\": \"B58\", \"chassis\": \"G20\"},\n  \"dtcs\": [{\"code\": \"P0301\"}, \"P0302\"]\n"
+          ],
+          [
+            39,
+            40,
+            "TXT files also accept repeated `DTC` lines or `DTCs: none`. JSON vehicle fields can appear at\nthe top level or in `vehicle`. Use one top-level fault list named `dtcs`, `fault_codes` or `faults`.\nOptional fields include generation and PRG. Bimmhacks head-unit manifests identify their module as MGU.\nA DME scan and an MGU backup cannot be compared even if they share a VIN.\n"
+          ],
+          [
+            143,
+            144,
+            "| external | An external export covers the recorded CAFDs. Confirm its contents with the original tool. New external captures also store a checksum to detect changes to the file. |\n"
+          ]
+        ],
+        "16a2f1616c851a6692d57789ba7285b1a949876369597182c6a6cbf9ff6917f5": [
+          [
+            2,
+            3,
+            "Look for **v1.33.0** beside the Bimmhacks logo. The bundled simulation cannot authorize vehicle writes. Use a qualified workshop for recovery if the car cannot be verified.\n"
+          ],
+          [
+            24,
+            25,
+            "To review a head-unit backup, select it in **One-click → Backup & restore** and choose **View faults**.\nThe app opens its saved MGU fault list without contacting the vehicle. The backup remains unchanged.\n"
+          ],
+          [
+            26,
+            27,
+            "To review diagnostic scans, open **OBD Reports → Open first report…** and choose a TXT or JSON file.\nChoose **Open second report…** to compare a different file. Both reports must identify the same VIN\nand module and contain explicit fault lists. The app checks any VIN you entered in **Vehicle details**\nand hides the full VIN on the reports page. Files stay on your computer.\n\n- **New** means the code appears only in the second scan.\n- **In both** means both scans list that code.\n- **Only in first** means the later scan omits that code. This alone cannot confirm a repair.\n\nAn empty list means the scan reported no codes. If fault data is missing, the count is unknown.\nYou can review partial vehicle details individually. Select **Clear reports** when finished.\nChanging the VIN also clears both reports.\n\n### Supported report formats\n\nUse UTF-8 files up to 4 MiB with one module and up to 5,000 code entries. The following two\nexamples can be saved separately and compared. They use simulated vehicle data.\n\n```text\nVIN: WBA12345678901234\nModule: DME\nEngine: B58\nChassis: G20\nDTCs: P0301, P0171\n```\n"
+          ],
+          [
+            30,
+            36,
+            "  \"vehicle\": {\"vin\": \"WBA12345678901234\", \"module\": \"DME\", \"engine\": \"B58\", \"chassis\": \"G20\"},\n  \"dtcs\": [{\"code\": \"P0301\"}, \"P0302\"]\n"
+          ],
+          [
+            39,
+            40,
+            "TXT files also accept repeated `DTC` lines or `DTCs: none`. JSON vehicle fields can appear at\nthe top level or in `vehicle`. Use one top-level fault list named `dtcs`, `fault_codes` or `faults`.\nOptional fields include generation and PRG. Bimmhacks head-unit manifests identify their module as MGU.\nA DME scan and an MGU backup cannot be compared even if they share a VIN.\n"
+          ]
+        ],
+        "0e85188ec9d56227e8f408625812b0634cbdc4ad86ea17219961db13c948362d": [
+          [
+            2,
+            3,
+            "Look for **v1.33.0** beside the Bimmhacks logo. The bundled simulation cannot authorize vehicle writes. Use a qualified workshop for recovery if the car cannot be verified.\n"
+          ]
+        ]
+      }
+    },
+    "README.md": {
+      "target": "2b14ae0615648a26fb9ff4e349248a5f45dccda72bd0f4f398373e9744218d12",
+      "from": {
+        "1e0572db193d192c72828686900e81b9c2b744152f0ecddbe46e6e6adf8f2887": [
+          [
+            2,
+            3,
+            "**Desktop v1.33.0** combines the recovery checks, **OBD Reports** and **DME Services** in one window.\nThis build fixes a startup freeze at some display scales. **View faults** opens the selected One-click backup.\nThe [offline report viewer](CLIENT-GUIDE.md#obd-reports) compares TXT and JSON scans from the same VIN and module.\nBimmhacks remains free. The [BMW service guide](docs/DME-SERVICES.md) explains official programming coverage and fees. No DME unlock or new native coding write is included.\n"
+          ],
+          [
+            68,
+            68,
+            "<tr>\n<td width=\"50%\"><img src=\"installer/screenshots/07-obd-reports.png\" alt=\"Example JSON report comparison\"><br><sub><b>OBD Reports.</b> Compare saved fault codes for the same vehicle and module offline.</sub></td>\n<td width=\"50%\"><img src=\"installer/screenshots/08-dme-services.png\" alt=\"BMW factory service information\"><br><sub><b>DME Services.</b> Check factory service options by region and vehicle series.</sub></td>\n</tr>\n"
+          ],
+          [
+            70,
+            71,
+            "The desktop installer has eight tabs. On smaller screens, the cards stack and the navigation stays visible while you scroll.\n"
+          ],
+          [
+            73,
+            74,
+            "  to do and choose **Run all**. The installer requires a new checked backup before a flash, coding restore\n"
+          ],
+          [
+            80,
+            80,
+            "  With Flash off and Restore on, select the original backup in the list. The new backup preserves the\n  current state separately. One-click refuses incomplete NCD sets, mismatched VINs or CAFD versions and\n  changes to the original during recovery. The CLI requires `--backup <original.json> --confirm-restore`\n  for this recovery path. Without an original it leaves restore pending.\n"
+          ],
+          [
+            96,
+            96,
+            "- **OBD Reports** compares two saved scans. Select **View faults** on a One-click backup to review\n  recorded head-unit faults. The app distinguishes missing data from a scan with zero faults.\n- **DME Services** shows BMW service information by region and vehicle series.\n"
+          ]
+        ],
+        "669d249445572430758f816d0c6d3352d07c5966d789dde4037668c185b07b71": [
+          [
+            2,
+            4,
+            "**Desktop v1.33.0** combines the recovery checks, **OBD Reports** and **DME Services** in one window.\nThis build fixes a startup freeze at some display scales. **View faults** opens the selected One-click backup.\nThe [offline report viewer](CLIENT-GUIDE.md#obd-reports) compares TXT and JSON scans from the same VIN and module.\nBimmhacks remains free. The [BMW service guide](docs/DME-SERVICES.md) explains official programming coverage and fees. No DME unlock or new native coding write is included.\n"
+          ],
+          [
+            70,
+            71,
+            "<td width=\"50%\"><img src=\"installer/screenshots/07-obd-reports.png\" alt=\"Example JSON report comparison\"><br><sub><b>OBD Reports.</b> Compare saved fault codes for the same vehicle and module offline.</sub></td>\n<td width=\"50%\"><img src=\"installer/screenshots/08-dme-services.png\" alt=\"BMW factory service information\"><br><sub><b>DME Services.</b> Check factory service options by region and vehicle series.</sub></td>\n"
+          ],
+          [
+            74,
+            75,
+            "The desktop installer has eight tabs. On smaller screens, the cards stack and the navigation stays visible while you scroll.\n"
+          ],
+          [
+            77,
+            78,
+            "  to do and choose **Run all**. The installer requires a new checked backup before a flash, coding restore\n"
+          ],
+          [
+            84,
+            84,
+            "  With Flash off and Restore on, select the original backup in the list. The new backup preserves the\n  current state separately. One-click refuses incomplete NCD sets, mismatched VINs or CAFD versions and\n  changes to the original during recovery. The CLI requires `--backup <original.json> --confirm-restore`\n  for this recovery path. Without an original it leaves restore pending.\n"
+          ],
+          [
+            91,
+            93,
+            ""
+          ],
+          [
+            102,
+            102,
+            "- **OBD Reports** compares two saved scans. Select **View faults** on a One-click backup to review\n  recorded head-unit faults. The app distinguishes missing data from a scan with zero faults.\n- **DME Services** shows BMW service information by region and vehicle series.\n"
+          ]
+        ],
+        "4a26b8f1b481ad821ad4a7e610380de6c5c524a1c766f6309de506c8ad946670": [
+          [
+            2,
+            4,
+            "**Desktop v1.33.0** combines the recovery checks, **OBD Reports** and **DME Services** in one window.\nThis build fixes a startup freeze at some display scales. **View faults** opens the selected One-click backup.\nThe [offline report viewer](CLIENT-GUIDE.md#obd-reports) compares TXT and JSON scans from the same VIN and module.\n"
+          ],
+          [
+            71,
+            72,
+            "<td width=\"50%\"><img src=\"installer/screenshots/07-obd-reports.png\" alt=\"Example JSON report comparison\"><br><sub><b>OBD Reports.</b> Compare saved fault codes for the same vehicle and module offline.</sub></td>\n"
+          ],
+          [
+            106,
+            106,
+            "- **OBD Reports** compares two saved scans. Select **View faults** on a One-click backup to review\n  recorded head-unit faults. The app distinguishes missing data from a scan with zero faults.\n- **DME Services** shows BMW service information by region and vehicle series.\n"
+          ]
+        ],
+        "2110f76eff2a60bffeb6ec092e893f8873ff8e42345af7129c8b6de8e6c072c4": [
+          [
+            2,
+            3,
+            "**Desktop v1.33.0** combines the recovery checks, **OBD Reports** and **DME Services** in one window.\n"
+          ]
+        ]
+      }
+    }
+  },
+  "preview": {
+    "previous": [
+      "45798ff336b3cd63faf18a5ae5a269c9d192e23b70462866132966547a73ba34",
+      "69a6477f2301e075dd5fca8062d0622de91ac9f98996986ca2056b0d088f7d20",
+      "6fe71135f5dce247bac740bf9ea16c66092fb620f5cd65f260ad132a86224f01",
+      "f74250a142c03c0659c59fb3adb06a52f80aae29e6b402c09e1c1c036f603f64",
+      "f816b758176a964b8820aa4b0d10daffb0deffd4ece5e8a0c3bd1b32a4532ff9"
+    ],
+    "target": "f816b758176a964b8820aa4b0d10daffb0deffd4ece5e8a0c3bd1b32a4532ff9"
+  }
+}
