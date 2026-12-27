@@ -1,6 +1,6 @@
 # Bimmhacks MGU: Client Guide (iDrive 7 & 8)
 
-Look for **v1.33.0-preview.3** beside the Bimmhacks logo. This is a desktop preview. The bundled simulation cannot authorize vehicle writes. Use a qualified workshop for recovery if the car cannot be verified.
+Look for **v1.33.0** beside the Bimmhacks logo. The bundled simulation cannot authorize vehicle writes. Use a qualified workshop for recovery if the car cannot be verified.
 
 Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
 
