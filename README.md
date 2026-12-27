@@ -72,7 +72,8 @@ The desktop installer has five tabs. On smaller screens, the cards stack and the
   To check a manual recovery, select the original backup and choose **Verify**. One-click marks native restore complete only after
   checking the coding and CAFD versions after restart. Manual verification remains pending when the Store
   step is omitted or an external tool handles restore. The CLI returns 3 when manual steps remain. The
-  **Backups** list on the right holds every backup for every car, with Verify / Dry run / Restore / Open folder.
+  **Backup & restore** panel lists backups for all cars. **Compare files…** checks two NCD exports offline,
+  including exports from BimmerUtility. Run the comparison on its own with `python installer/backup_compare.py`.
   For manual recovery, upstream recommends E-Sys or ISTA. A saved `.ncd` can restore the original coding
   values once the matching CAFD is present. Command line:
   `full-setup --yes-flash [--arch …] [--no-flash] [--no-restore] [--no-store]` and `list-backups`.

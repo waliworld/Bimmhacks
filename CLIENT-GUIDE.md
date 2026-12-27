@@ -62,6 +62,13 @@ Bimmhacks backup from before the change and choose **Verify**. This read-only ch
 the VIN, coding values and CAFD versions. **Run all** starts a new backup of the current car.
 A new backup cannot tell you whether the original settings came back.
 
+**Used BimmerUtility?** To compare exports offline, choose **One-click → Backup & restore → Compare files…**.
+If your backup covers multiple modules, pick the same module in both exports. Extract any ZIP archives first.
+Select the original NCD and a fresh export from after the restart. The comparison checks the CAFD identifier,
+version, coding values, record checksums and declared record counts. A missing record count leaves the result
+incomplete. NCD files carry no VIN, so confirm both exports came from the same car. Comparing other file types
+only checks whether the bytes match. The comparison never connects to the vehicle or changes either file.
+
 If automatic restore is unavailable or the selected Store step is missing a prerequisite,
 the desktop app offers **Back up only?**. Cancel to leave the car and backup folder alone.
 Accept to save a new backup and check the exported NCD. The app skips the flash, restore and

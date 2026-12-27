@@ -135,6 +135,19 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(table.set(item, 'data'), 'full')
         self.open_window(check)
 
+    def test_file_comparison_opens_without_a_vehicle(self):
+        def check():
+            with patch.object(app, '_run_coding') as vehicle:
+                self.control('Compare files…').invoke()
+                self.root.update()
+                window, = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)]
+                self.assertIn('Compare files', window.title())
+                self.assertTrue(self.control('Compare files').instate(['disabled']))
+                window.destroy()
+                self.root.update()
+                vehicle.assert_not_called()
+        self.open_window(check)
+
     def test_help_navigation_and_privacy(self):
         def tour():
             self.assertEqual(len(self.tabs), 5)

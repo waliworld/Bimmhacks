@@ -34,7 +34,7 @@ it. Stage C (App Store) needs internet at the car (or a prepared USB stick).
 """
 import argparse, hashlib, json, os, queue, re, shutil, stat, subprocess, sys, tempfile, threading, time
 
-VERSION = '1.31.0'
+VERSION = '1.32.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 DEFAULT_IP = '169.254.36.47'                # the unit's address with the idrive7-8-ssh-root tool
@@ -2062,9 +2062,11 @@ def run_gui():
     button(bb1, 'Verify', lambda: on_bk('verify'))
     button(bb1, 'Dry run', lambda: on_bk('dry'))
     button(bb1, 'Inspect NCD…', on_inspect_ncd)
+    from backup_compare import open_compare
     bb2 = row(b0, pady=(5, 2))
     button(bb2, 'Refresh', refresh_backups)
     button(bb2, 'Open folder', lambda: (os.makedirs(CODING_BACKUP_DIR, exist_ok=True), _open_path(CODING_BACKUP_DIR)))
+    button(bb2, 'Compare files…', lambda: open_compare(root))
     bb3 = row(b0, pady=(5, 14))
     button(bb3, restore_button_label(short=True), lambda: on_bk('restore'), style='Danger.TButton')
 
