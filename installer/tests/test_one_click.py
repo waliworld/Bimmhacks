@@ -194,6 +194,12 @@ class FullSetup(Harness):
         self.assertEqual(Path(original).read_bytes(), before)
         self.assertEqual(cb.check_flash_backup(saved, VIN), 'external')
         ncd = Path(cb.ncd_files(saved)[0])
+        ncd.write_bytes(cb.srec.write_ncd('000000AB', (1, 2, 3), {0x3000: b'different'}).encode())
+        with self.assertRaisesRegex(cb.CodingError, 'changed since capture'):
+            cb.check_flash_backup(saved, VIN)
+        legacy = cb.load_backup(saved)
+        del legacy['ncd_sha256']
+        write_json(saved, legacy)
         ncd.write_bytes(b'\n'.join(ncd.read_bytes().splitlines()[:-1]))
         with self.assertRaisesRegex(cb.CodingError, 'No intact'):
             cb.check_flash_backup(saved, VIN)
@@ -490,6 +496,14 @@ class CommandLine(unittest.TestCase):
     def test_list_backups_runs(self):
         r = self.run_cli('list-backups')
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_direct_restore_refuses_an_incomplete_export_without_vehicle_access(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(bi, '_run_coding') as run:
+            source = os.path.join(folder, 'backup.json')
+            write_json(source, {'schema': cb.SCHEMA, 'vin': VIN, 'coding': None, 'ncd_captured': False})
+            with self.assertRaisesRegex(bi.InstallerError, 'no usable'):
+                bi.do_restore_coding(lambda _: None, source, confirm=True)
+            run.assert_not_called()
 
     def test_pending_verification_is_nonzero(self):
         with patch.object(bi, 'do_full_setup', return_value=bi.NeedsAttention('Verification pending')), \

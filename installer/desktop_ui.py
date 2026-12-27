@@ -171,7 +171,10 @@ class Workspace:
         canvas.configure(yscrollcommand=scroll.set)
         canvas.pack(fill='both', expand=True)
         self.body = tk.Frame(canvas, bg=BG)
-        window = canvas.create_window(0, 0, anchor='n', window=self.body)
+        # Give wrapping labels a finite width before the first canvas Configure.
+        # Otherwise their requested width can keep changing the size of their
+        # own parent and prevent Tk from ever mapping the window.
+        window = canvas.create_window(0, 0, anchor='n', window=self.body, width=min(1140, width - 64))
         self.body.bind('<Configure>', lambda e: canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), e.height)))
 
         def resize(event):

@@ -112,22 +112,56 @@ class Desktop(unittest.TestCase):
                 ssh.assert_not_called()
         self.open_window(check)
 
+    def save_backup(self, log, taken='20261130T120000Z', data='abcd', **kwargs):
+        snap = {'schema': cb.SCHEMA, 'vin': 'WBA12345678901234', 'taken': taken,
+                'ncd_captured': True, 'ncd_protocol': 'confirmed',
+                'cafd': [{'version': '000000AB', 'trip': '001.002.003'}],
+                'coding': {'cafd': '000000AB', 'version': '001.002.003', 'dids': {'0x3000': data}}}
+        return cb.write(snap, app.CODING_BACKUP_DIR, log=log)
+
+    def test_recovery_opens_with_saved_backups_and_verifies_the_selected_original(self):
+        original = self.save_backup(lambda _: None, '20260101T000000Z', 'aabb')[:-4] + '.json'
+        self.save_backup(lambda _: None, '20260201T000000Z', 'bbcc')
+
+        def check():
+            self.vin.insert(0, 'WBA12345678901234')
+            self.control('Flash and enable SSH').invoke()
+            table = next(w for w in widgets(self.root) if isinstance(w, ttk.Treeview) and w.winfo_viewable())
+            table.selection_set(table.get_children()[-1])
+            with patch.object(app, 'do_backup_coding', side_effect=self.save_backup), \
+                    patch.object(app, 'find_ssh', return_value='test'), patch.object(app, 'find_node', return_value='test'), \
+                    patch.object(app, 'newest_enrolled_key', return_value='test'), patch.object(app, 'ip_from_key'), \
+                    patch.object(app, 'coding_mode', return_value='signer'), patch.object(app, 'do_root') as flash, \
+                    patch.object(app, 'do_restore_coding', return_value=0) as restore, \
+                    patch.object(app, 'do_verify_coding', return_value=True) as verify, \
+                    patch.object(app, 'do_restart_head_unit') as restart, patch.object(app, 'do_store_install') as store, \
+                    patch.object(messagebox, 'askokcancel', return_value=True) as confirm, \
+                    patch.object(messagebox, 'showinfo') as info, patch.object(messagebox, 'showerror') as error, \
+                    patch.object(messagebox, 'showwarning') as warning:
+                self.control('Run all').invoke()
+                self.wait_for_dialog(info)
+                warning.assert_not_called()
+                error.assert_not_called()
+                flash.assert_not_called()
+                self.assertIn(Path(original).name, confirm.call_args[0][1])
+                self.assertEqual(restore.call_args[0][1], original)
+                self.assertEqual(verify.call_args[0][1], original)
+                restart.assert_called_once()
+                store.assert_called_once()
+                self.assertIn('verified after restart', info.call_args[0][1])
+                self.assertEqual(len(table.get_children()), 3)
+        with patch.object(app, 'coding_write_ready', return_value=True):
+            self.open_window(check)
+
     def test_store_prerequisite_failure_still_allows_a_checked_backup(self):
         vin = 'WBA12345678901234'
-
-        def save(log, **kwargs):
-            snap = {'schema': cb.SCHEMA, 'vin': vin, 'taken': '20261130T120000Z',
-                    'ncd_captured': True, 'ncd_protocol': 'confirmed',
-                    'cafd': [{'version': '000000AB', 'trip': '001.002.003'}],
-                    'coding': {'cafd': '000000AB', 'version': '001.002.003', 'dids': {'0x3000': 'abcd'}}}
-            return cb.write(snap, app.CODING_BACKUP_DIR, log=log)
 
         def check():
             self.vin.insert(0, vin)
             self.control('Flash and enable SSH').invoke()
             self.control('Restore saved coding').invoke()
             with patch.object(app, 'find_node', return_value=None), \
-                    patch.object(app, 'do_backup_coding', side_effect=save) as backup, \
+                    patch.object(app, 'do_backup_coding', side_effect=self.save_backup) as backup, \
                     patch.object(app, 'do_store_install') as store, \
                     patch.object(app, 'do_root') as flash, \
                     patch.object(app, 'do_restore_coding') as restore, \

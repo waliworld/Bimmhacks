@@ -37,6 +37,7 @@ when the dry run finds a missing CAFD or the write cannot confirm CAFD recovery.
 import argparse
 import binascii
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -598,7 +599,11 @@ def inspect_ncd(path, backup=None):
 
 def check_flash_backup(backup_json, vin):
     """Refuse an automatic flash unless the backup contains a usable NCD for the selected vehicle."""
-    snap = load_backup(backup_json)
+    return validate_backup_files(backup_json, load_backup(backup_json), vin)
+
+
+def validate_backup_files(backup_json, snap, vin):
+    """Check all recorded CAFDs against the NCD set without contacting a vehicle."""
     if not VIN_RE.fullmatch((vin or '').upper()) or snap.get('vin') != vin.upper():
         raise CodingError('The backup VIN could not be confirmed for the selected car.')
     protocol = snap.get('ncd_protocol')
@@ -614,18 +619,25 @@ def check_flash_backup(backup_json, vin):
     # Older external manifests did not list the exported file. Never accept an
     # unlisted second file or hand an ambiguous directory to a coding tool.
     declared = snap.get('ncd_files')
-    if (declared is not None and (not isinstance(declared, list)
-            or not all(isinstance(name, str) for name in declared)
-            or ((declared or protocol == 'confirmed') and sorted(declared) != [os.path.basename(p) for p in files]))):
-        raise CodingError('The NCD file list differs from the backup manifest.')
+    if declared is not None and not (protocol == 'external' and declared == []):
+        if not isinstance(declared, list) or not all(isinstance(name, str) for name in declared):
+            raise CodingError('Invalid NCD file list in the backup manifest.')
+        if sorted(declared) != [os.path.basename(p) for p in files]:
+            raise CodingError('The NCD file list differs from the backup manifest.')
+    hashes = snap.get('ncd_sha256')
+    if hashes is not None and (not isinstance(hashes, dict) or set(hashes) != {os.path.basename(p) for p in files}):
+        raise CodingError('The NCD checksums do not cover this file set.')
     error = 'No intact .ncd set matches all saved CAFD versions and coding data. Keep the original backup.'
     if len(files) != len(expected):
         raise CodingError(error)
     remaining = expected.copy()
     for path in files:
         try:
-            with open(path, encoding='ascii') as stream:
-                ncd = srec.parse_ncd(stream.read())
+            with open(path, 'rb') as stream:
+                data = stream.read()
+            ncd = srec.parse_ncd(data.decode('ascii'))
+            if hashes is not None and hashlib.sha256(data).hexdigest() != hashes[os.path.basename(path)]:
+                raise CodingError('The NCD file has changed since capture. Keep the original backup.')
         except (OSError, ValueError, srec.SrecError) as exc:
             raise CodingError(error) from exc
         pair = ncd['cafd_id'], ncd['version']

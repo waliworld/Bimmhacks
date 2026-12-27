@@ -9,11 +9,13 @@ The DME manages the engine. The MGU is the infotainment head unit. Restoring MGU
 | Vehicle or operation | BMW service | Limits |
 | --- | --- | --- |
 | BMW F and G series and newer vehicles | ISTA diagnostics and factory programming | Check the individual control unit and supported measures in BMW's service system. |
-| BMW E series and MINI R series | ISTA/P programming | Some older vehicles need a hardware adapter. |
+| BMW E series and MINI R series | ISTA/P programming | BMW specifies unmodified vehicles and trained technicians. Some older vehicles need a hardware adapter. |
 | Replacement control unit | ECU Validation where BMW requires it | The workshop must establish eligibility for that session. This does not authorize custom engine software. |
 | Another series or market | Ask the local BMW service provider to check the VIN and production date | No coverage inferred from iDrive version, engine family or the OBD report. |
 
 BMW's [TIS Site Features guide, sections 1 and 2](https://bmwtechinfo.bmwgroup.com/tisUI/assets/site_information.pdf) describes these applications. The table covers factory service only. There is no verified set of vehicles for a Bimmhacks DME unlock.
+
+The [AOS Starter Guide](https://aos.bmwgroup.com/getting-started) also describes IRAP Next for technical support sessions requested by BMW, RITA for remote diagnostics and Connected RMI Services for customer-approved vehicle data and voice contacts. These services do not document a native DME unlock operation. ISTA programming requires the current ISTA Programming Client.
 
 ## Access and costs
 

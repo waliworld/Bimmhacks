@@ -141,7 +141,7 @@ Choose **Refresh** after moving or changing files. The **Data** column describes
 | Data | What it means |
 | --- | --- |
 | full | The local NCD matches the saved coding bytes and CAFD. Vehicle authorization is still required. |
-| external | An external export covers the recorded CAFDs. Confirm its contents with the original tool. |
+| external | An external export covers the recorded CAFDs. Confirm its contents with the original tool. New external captures also store a checksum to detect changes to the file. |
 | JSON only | The coding bytes were saved without an NCD export. |
 | info | The snapshot includes version information only. |
 | Check VIN | The backup has no valid vehicle identifier. |

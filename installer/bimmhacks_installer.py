@@ -737,7 +737,7 @@ def checked_backup(path, vin, original=None):
     import coding_backup as cb
     try:
         snapshot = cb.load_backup(path)
-        protocol = cb.check_flash_backup(path, vin or snapshot.get('vin'))
+        protocol = cb.validate_backup_files(path, snapshot, vin or snapshot.get('vin'))
         cafds = cb._backup_cafds(snapshot)
         signatures = []
         for file in [path] + cb.ncd_files(path):
@@ -784,8 +784,13 @@ def do_backup_coding_external(log, backup_json, vin=None, ip=None, gateway='auto
             raise InstallerError('External capture needs a matching vehicle VIN.')
         os.mkdir(folder)
         name = 'coding-external-%s.ncd' % vin
-        ce.backup(vin=vin, ip=ip, ncd_out=os.path.join(folder, name), gateway=gateway, log=log)
-        snap.update(ncd_captured=True, ncd_protocol='external', ncd_files=[name])
+        output = os.path.join(folder, name)
+        ce.backup(vin=vin, ip=ip, ncd_out=output, gateway=gateway, log=log)
+        if cb.ncd_files(manifest) != [output]:
+            raise InstallerError('The external capture must provide one regular NCD file.')
+        with open(output, 'rb') as stream:
+            checksum = hashlib.sha256(stream.read()).hexdigest()
+        snap.update(ncd_captured=True, ncd_protocol='external', ncd_files=[name], ncd_sha256={name: checksum})
         with open(manifest, 'x', encoding='utf-8') as stream:
             json.dump(snap, stream, indent=2)
     except (cb.CodingError, ce.CodingToolError, OSError, ValueError) as e:
@@ -808,6 +813,9 @@ def do_restore_coding(log, backup_json, ip=None, gateway='auto', arch='id7', dry
     saved .ncd with Autel / E-Sys instead. -> exit code."""
     if not backup_json or not os.path.isfile(backup_json):
         raise InstallerError('Pick a coding backup (.json) to restore from.')
+    if confirm and not dry_run:
+        if checked_backup(backup_json, None).protocol != 'confirmed':
+            raise InstallerError('This backup requires its original external coding tool.')
     args = ['restore', '--backup', os.path.abspath(backup_json)]
     if dry_run:
         args.append('--dry-run')
