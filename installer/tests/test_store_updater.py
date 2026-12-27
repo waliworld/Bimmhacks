@@ -275,12 +275,21 @@ class InstallerThroughFakeSsh(unittest.TestCase):
         self.assertEqual(r, 'pending')
 
     def test_a_refusal_is_an_error_with_the_updaters_reason(self):
-        with open(os.path.join(self.up.oap, 'oap_13050', 'data', 'updater-secret'), 'w') as f:
+        # The harness owns a read-only fixture. Give the simulated client an
+        # independent, invalid credential without modifying the server fixture.
+        original = self.up.sources()
+        client = os.path.join(self.up.work, 'invalid-client')
+        shutil.copytree(self.up.oap, client, ignore=shutil.ignore_patterns('updater-secret'))
+        fixture = os.path.join(client, 'oap_13050', 'data', 'updater-secret')
+        with open(fixture, 'x') as f:
             f.write('0' * 64)
+        os.chmod(fixture, 0o400)
+        os.environ['MGU_OAP_ROOT'] = client
         with FakeSsh():
             with self.assertRaises(bi.InstallerError) as cm:
                 bi.do_install_apps_source('node', '127.0.0.1', self.key, bi.RIDETUBE_REPO, 'RideTube', log=self.lines.append)
         self.assertIn('forbidden', str(cm.exception))
+        self.assertEqual(self.up.sources(), original)
 
 
 if __name__ == '__main__':
