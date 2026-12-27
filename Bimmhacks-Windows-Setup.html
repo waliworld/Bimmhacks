@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="en" data-local-guide>
+<head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Remote Assistance · Bimmhacks</title>
+  <style>
+:root { color-scheme: light; font: 16px/1.55 "Segoe UI", system-ui, sans-serif; color:#102443; background:#f3f6fb; --blue:#114fc8; --muted:#52647d; --line:#dae2ee; }
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body,p,h1,h2 { margin:0 }
+header { border-bottom:1px solid var(--line); background:white }
+.wrap { width:min(1040px,92%); margin:auto }
+header .wrap,.line,.buttons,.lock,#ticket { display:flex; align-items:center; gap:12px }
+header .wrap { min-height:76px }
+header strong { font-size:22px; letter-spacing:-.8px }
+.product { border-left:1px solid var(--line); padding-left:18px; margin-left:6px; color:var(--muted) }
+.lock { margin-left:auto; font-size:14px; gap:6px; color:#2c4a69 }
+main { padding:clamp(26px,7vh,80px) 0 20px }
+p { color:var(--muted) }
+.eyebrow { font-size:12px; font-weight:750; letter-spacing:1.7px; color:var(--blue); text-transform:uppercase }
+h1 { font-size:clamp(32px,4vw,44px); line-height:1.16; letter-spacing:-1.6px; margin:9px 0 12px }
+h2 { font-size:22px; letter-spacing:-.5px; margin-bottom:6px; line-height:1.3 }
+#intro { font-size:17px }
+.columns { display:grid; grid-template-columns:1.22fr 1fr; gap:24px; margin:34px 0 25px; align-items:start }
+section,aside { background:white; padding:clamp(22px,3vw,34px); border:1px solid var(--line); border-radius:18px; box-shadow:0 4px 12px #132c5905,0 14px 36px #132c5904; min-width:0 }
+.line { justify-content:space-between; margin-bottom:24px }
+#badge { display:inline-flex; align-items:center; gap:8px; font-size:13px; font-weight:650; color:#344f73; background:#eef3fa; border-radius:20px; padding:5px 12px }
+#badge::before { content:''; width:7px; height:7px; border-radius:50%; background:currentColor }
+#badge.wait { background:#fff2d5; color:#885507 }
+#badge.live { color:#056955; background:#def8ee }
+#clock { font-size:15px; color:var(--muted); font-variant-numeric:tabular-nums }
+.buttons { flex-wrap:wrap; margin-top:26px }
+button,input,select { font:inherit; background:white; border:1px solid #bccadd; border-radius:9px; min-height:44px; color:inherit }
+button { cursor:pointer; font-weight:650; border-color:transparent; background:var(--blue); color:white; padding:11px 20px }
+button:hover { background:#113f97 }
+button:disabled { opacity:.62; cursor:wait }
+button.secondary { color:#243c5d; border-color:#c8d3e3; background:#fff }
+button.secondary:hover { background:#f4f7fd }
+#cancel { color:#9c293b }
+:focus-visible { outline:3px solid #5b9afe; outline-offset:3px }
+#ticket { margin-top:24px; justify-content:space-between; border:1px solid #c1d8ff; background:#f0f6ff; border-radius:12px; padding:16px }
+#copy { padding:6px 12px; min-height:38px; font-size:14px }
+#code,input { font-family:Consolas,"DejaVu Sans Mono",monospace; font-size:clamp(21px,2.55vw,30px); letter-spacing:1px }
+#code { color:#123f91; font-weight:bold; white-space:nowrap }
+input,select { padding:9px 12px; width:100%; min-width:0 }
+input[type=password] { font-size:18px }
+label { display:block; margin:22px 0 8px; font-size:14px; font-weight:650 }
+#checks label,.answer { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:12px 0; font-size:15px; font-weight:500 }
+#checks select { width:120px; font-size:14px; flex-shrink:0 }
+.answer strong { color:var(--blue) }
+#hint,.privacy,footer { font-size:14px }
+.privacy,#notes { border-top:1px solid var(--line); margin-top:24px; padding-top:18px }
+.privacy p { margin-top:4px }
+#notes label { margin-top:0 }
+#send { margin-top:10px; font-size:14px }
+#sent { color:#056955; margin-left:8px; font-size:14px }
+#note { margin-top:18px; color:#13478a; background:#eef5ff; border-radius:10px; padding:14px }
+.feedback:not(:empty) { margin-top:14px; font-size:14px; color:#863643 }
+footer { text-align:center; color:var(--muted) }
+footer span { padding:0 7px }
+@media (max-width:800px) {
+  .columns { grid-template-columns:1fr; gap:18px; margin-top:24px }
+  .product { display:none }
+  #ticket { flex-wrap:wrap }
+  header .wrap { min-height:64px }
+  header strong { font-size:19px }
+  .lock { font-size:12px }
+  footer { font-size:12px }
+}
+
+</style>
+  <style>
+#toggleSetup { margin-left:auto; padding:8px 13px; font-size:14px }
+.guided main { padding-top:clamp(24px,4vh,50px) }
+.guided .columns { grid-template-columns: minmax(0,1.35fr) minmax(340px,1fr); margin-top:24px }
+#setup { grid-row:1 / span 2 }
+#setup h2 { margin-bottom:10px; outline:none }
+.steps { display:flex; gap:6px; margin-bottom:18px }
+.steps button { background:none; text-align:left; font-size:14px; color:var(--muted); flex:1; padding:4px 0; border:none; border-radius:0; border-top:4px solid var(--line) }
+.steps button:hover { color:var(--blue); background:#f3f7ff }
+.steps [aria-current] { border-color:var(--blue); color:var(--blue) }
+#offline { margin-bottom:12px; color:#894707; font-size:14px }
+.publisher { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:16px; margin-top:15px; text-decoration:none; border:1px solid var(--line); border-radius:11px; color:inherit }
+.publisher:hover { background:#f5f9ff; border-color:#88abed }
+.publisher small { display:block; color:var(--muted); font-size:13px }
+.publisher > span + span { color:var(--blue); font-weight:650; font-size:14px }
+.publisher > span + span::after { content:""; display:inline-block; width:6px; height:6px; border:solid currentColor; border-width:2px 2px 0 0; transform:rotate(45deg); margin:0 4px 1px 7px }
+.tip,#readyFeedback { font-size:14px; margin-top:14px }
+.handoff { margin:18px 0; padding:16px; background:#edf4ff; border-radius:10px; font-size:15px }
+.instructions { padding-left:20px; margin:20px 0 }
+.instructions li { padding:5px 0 5px 6px }
+.instructions li::marker { color:var(--blue) }
+#readyFeedback { color:#046555; user-select:all }
+#reportReady { margin-top:14px }
+#advance:disabled { cursor:default }
+#finishChecks { margin:20px 0 }
+#finishChecks label { display:flex; gap:10px; align-items:center; margin:8px 0; border:1px solid var(--line); border-radius:10px; padding:13px; cursor:pointer }
+#finishChecks input { accent-color:var(--blue); width:18px; height:18px; min-height:auto; flex-shrink:0; margin:0 }
+#localInfo > p { font-size:15px }
+#localInfo .privacy { font-size:15px }
+#checkIn { padding:12px; background:#e4f8f2; color:#065c4d; margin-top:16px; border-radius:9px }
+#shareLink { margin-top:14px }
+#linkStatus { font-size:14px; overflow-wrap:anywhere }
+#linkStatus:not(:empty) { margin-top:8px }
+.guided #portalCard, .guided #summary { padding:24px }
+.guided #ticket { flex-wrap:wrap }
+.guided #code { font-size:clamp(18px,2vw,24px) }
+@media (max-width:870px) {
+  .guided .columns { grid-template-columns:1fr }
+  #setup { grid-row:auto }
+  #toggleSetup { font-size:12px; padding:6px 9px }
+  header .wrap { gap:7px }
+}
+@media (max-width:390px) {
+  header .wrap { flex-wrap:wrap; padding:8px 0 }
+  #setup, .guided #portalCard, .guided #summary { padding:17px }
+  .steps button { font-size:12px }
+}
+
+</style>
+  
+  
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="#124cc8"/>
+        <path d="M12 8h13l-2 5H10zm-3 8h16l-2 5H7zm-3 8h15l-2 5H4z" fill="#fff"/>
+        <path d="M26 16h5l-5 13h-5z" fill="#7cf1de"/>
+      </svg>
+      <strong>Bimmhacks</strong><span class="product">Remote Assistance</span>
+      <button id="toggleSetup" class="secondary" type="button" hidden aria-controls="setup" aria-expanded="false">Windows setup</button>
+      <span class="lock" id="privacyBadge"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+        stroke-width="1.6" aria-hidden="true"><rect x="4" y="8" width="12" height="10" rx="2"/><path d="M6 8V6a4 4 0 0 1 8 0v2M10 12v3"/></svg>Private support</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <p class="eyebrow" id="role"></p>
+    <h1 id="heading">Remote assistance</h1>
+    <p id="intro"></p>
+    <noscript>Please enable JavaScript to use Bimmhacks Remote Assistance.</noscript>
+    <div class="columns">
+      <section id="setup" hidden aria-label="Windows session guide">
+        <nav class="steps" aria-label="Windows setup steps">
+          <button type="button">Apps</button>
+          <button type="button">Prepare</button>
+          <button type="button">Session</button>
+          <button type="button">Finish</button>
+        </nav>
+        <p id="offline" role="status" hidden>Your browser reports that you’re offline. Check the laptop’s internet connection.</p>
+        <div class="step">
+          <h2 tabindex="-1">Get the Windows apps</h2>
+          <p>Get both free apps from their publishers. If you already have them, skip ahead to Prepare.</p>
+          <a class="publisher" href="https://www.radmin-vpn.com/" rel="noopener noreferrer" target="_blank">
+            <span><strong>Radmin VPN</strong><small>Private network · Famatech</small></span>
+            <span>Visit site</span>
+          </a>
+          <a class="publisher" href="https://www.bimmerutility.com/remoteutility" rel="noopener noreferrer" target="_blank">
+            <span><strong>RemoteUtility</strong><small>Vehicle connection · BimmerUtility</small></span>
+            <span>Visit site</span>
+          </a>
+          <p class="tip">Extract the RemoteUtility ZIP before opening the app. Your technician runs BimmerUtility on their own laptop.</p>
+        </div>
+        <div class="step" hidden>
+          <h2 tabindex="-1">Prepare for the appointment</h2>
+          <p>Keep the car parked and the laptop awake throughout the appointment.</p>
+          <ul class="instructions">
+            <li>Check the car’s power supply with your technician.</li>
+            <li>Plug the laptop into power and check its internet connection.</li>
+            <li>Have your ENET cable and both Windows apps ready.</li>
+          </ul>
+          <p class="tip">Keep the original coding backup on your laptop. Bimmhacks doesn’t upload it here.</p>
+        </div>
+        <div class="step" hidden>
+          <h2 tabindex="-1">Check in with your technician</h2>
+          <p>Confirm the work you want and who will carry it out. Your technician can then guide you through the prompts in each app.</p>
+          <div class="handoff">
+            <strong>Before you approve access</strong>
+            <p>Joining a VPN can make other shared services visible to network members. RemoteUtility controls the vehicle connection. Decide whether to continue in each app.</p>
+          </div>
+          <p id="readyHelp"></p>
+          <button type="button" id="reportReady">Copy ready message</button>
+          <p id="readyFeedback" role="status"></p>
+        </div>
+        <div class="step" hidden>
+          <h2 tabindex="-1">End access in both apps</h2>
+          <p>Check that your technician has finished. Closing the portal won’t end a separate connection in either app.</p>
+          <div id="finishChecks">
+            <label><input type="checkbox" id="utilityClosed">I closed RemoteUtility.</label>
+            <label><input type="checkbox" id="vpnLeft">I left the session network in Radmin VPN.</label>
+          </div>
+          <p class="tip">These are your confirmations. Bimmhacks can’t check either connection.</p>
+        </div>
+        <div class="step" hidden>
+          <h2 tabindex="-1">Setup guide complete</h2>
+          <p>You confirmed that you closed RemoteUtility and left the VPN. Keep your original backup until you’ve checked your settings.</p>
+        </div>
+        <div class="buttons">
+          <button class="secondary" type="button" id="back">Back</button>
+          <button type="button" id="advance">Both apps are ready</button>
+        </div>
+      </section>
+      <aside id="localInfo" hidden>
+        <h2>On this laptop</h2>
+        <p>Use this guide on your Windows 10 or 11 laptop. You can return to it while the vendor apps are open.</p>
+        <div class="privacy">
+          <strong>Working with your technician</strong>
+          <p>This local guide runs in your browser. If you received a Bimmhacks portal link, open it to get your private session number.</p>
+        </div>
+        <div class="privacy">
+          <strong>When you’re finished</strong>
+          <p>Close RemoteUtility and leave the session network in Radmin VPN. Closing this page alone leaves those connections open.</p>
+        </div>
+      </aside>
+      <section id="portalCard" aria-labelledby="title">
+        <div class="line">
+          <span id="badge" role="status"></span>
+          <span id="clock" hidden></span>
+        </div>
+        <h2 id="title" tabindex="-1"></h2>
+        <p id="description"></p>
+        <div id="checkIn" role="status" hidden></div>
+        <form id="form">
+          <label for="number" id="prompt" hidden></label>
+          <input type="text" id="number" autocomplete="off" spellcheck="false" hidden>
+          <div id="ticket" hidden>
+            <output id="code" aria-label="Session number"></output>
+            <button id="copy" class="secondary" type="button">Copy</button>
+          </div>
+          <div class="buttons">
+            <button type="submit" id="primary" hidden></button>
+            <button type="button" id="cancel" class="secondary" hidden></button>
+          </div>
+        </form>
+        <p class="feedback" id="feedback" role="alert"></p>
+        <div id="shareLink" hidden>
+          <button type="button" class="secondary" id="clientLink">Copy client setup link</button>
+          <p id="linkStatus" role="status"></p>
+        </div>
+        <div id="notes" hidden>
+          <label for="advice">Send a suggested next step</label>
+          <select id="advice">
+            <option value="cable">Check the cable</option>
+            <option value="backup">Keep the original backup</option>
+            <option value="pause">Pause and contact support</option>
+            <option value="done">Finish the review</option>
+          </select>
+          <button type="button" id="send" class="secondary">Send suggestion</button>
+          <span id="sent" role="status"></span>
+        </div>
+        <div id="note" role="status" hidden></div>
+      </section>
+      <aside id="summary">
+        <h2 id="panelTitle"></h2>
+        <p id="hint"></p>
+        <div id="checks"></div>
+        <div class="privacy">
+          <strong>Portal permissions</strong>
+          <p>The portal shares approved answers and optional check-in messages. You control any separate access in Radmin VPN and RemoteUtility.</p>
+        </div>
+      </aside>
+    </div>
+    <footer id="portalFooter">One technician at a time <span>·</span> Customer approval required <span>·</span> Portal sessions end after 20 minutes</footer>
+  </main>
+<script>
+'use strict';
+
+// The same guide runs as a local file or next to an attended portal session.
+function windowsGuide(local, reportReady, endPortal) {
+  const get = id => document.getElementById(id);
+  const pages = [...get('setup').querySelectorAll('.step')];
+  const labels = [...get('setup').querySelectorAll('.steps button')];
+  const next = get('advance');
+  const toggle = get('toggleSetup');
+  const readyText = 'I have Radmin VPN and RemoteUtility ready for our appointment.';
+  let step = 0;
+  let active = false;
+  let reported = false;
+
+  function show(visible) {
+    get('setup').hidden = !visible;
+    document.body.classList.toggle('guided', visible);
+    toggle.textContent = visible ? 'Hide Windows setup' : 'Windows setup';
+    toggle.setAttribute('aria-expanded', String(visible));
+  }
+
+  function update() {
+    const actions = ['Both apps are ready', 'Continue to check-in', 'Disconnect steps',
+      active ? 'Finish and end portal session' : 'Finish guide', 'Start over'];
+    next.textContent = actions[step];
+    next.disabled = step === 3 && !(get('utilityClosed').checked && get('vpnLeft').checked);
+    get('back').hidden = step === 0 || step === 4;
+    get('reportReady').textContent = active ? 'Tell technician I’m ready' : local ? 'Copy ready message' : 'Go to portal';
+    get('reportReady').disabled = reported;
+    get('readyHelp').textContent = active
+      ? 'Send a short readiness update to the technician in this portal.'
+      : local ? 'Copy the message to share it with your technician in your usual conversation.'
+        : 'Use your private portal number to review the request. You can send a readiness update once you accept.';
+  }
+
+  function openStep(index, focus = true) {
+    step = index;
+    pages.forEach((page, i) => { page.hidden = step !== i; });
+    labels.forEach((label, i) => {
+      if (i === step) label.setAttribute('aria-current', 'step');
+      else label.removeAttribute('aria-current');
+    });
+    get('utilityClosed').checked = get('vpnLeft').checked = false;
+    update();
+    if (focus && !get('setup').hidden) pages[step].querySelector('h2').focus();
+  }
+
+  get('reportReady').onclick = async () => {
+    if (active) {
+      get('reportReady').disabled = true;
+      reportReady();
+      return;
+    }
+    if (!local) {
+      get('portalCard').scrollIntoView({block: 'center'});
+      get('title').focus({preventScroll: true});
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(readyText);
+      if (!active) get('readyFeedback').textContent = 'Copied. Paste it into your conversation.';
+    } catch {
+      if (!active) get('readyFeedback').textContent = readyText;
+    }
+  };
+
+  next.onclick = () => {
+    if (step === 3 && active) endPortal();
+    if (step === 4) get('readyFeedback').textContent = '';
+    openStep((step + 1) % pages.length);
+  };
+  get('back').onclick = () => openStep(step - 1);
+  get('finishChecks').onchange = update;
+  labels.forEach((label, index) => { label.onclick = () => openStep(index); });
+  const updateNetwork = () => { get('offline').hidden = navigator.onLine; };
+  window.addEventListener('online', updateNetwork);
+  window.addEventListener('offline', updateNetwork);
+  updateNetwork();
+  toggle.hidden = local;
+  toggle.onclick = () => show(get('setup').hidden);
+  get('privacyBadge').hidden = true;
+  get('localInfo').hidden = !local;
+  for (const id of ['portalCard', 'summary', 'portalFooter']) get(id).hidden = local;
+  show(local || location.pathname === '/windows');
+  openStep(0, false);
+
+  return {
+    setSession(approved) {
+      active = approved;
+      reported = false;
+      get('readyFeedback').textContent = '';
+      if (active && step >= 3) openStep(0);
+      else update();
+    },
+    acknowledge() {
+      reported = true;
+      get('readyFeedback').textContent = 'Check-in sent to your technician.';
+      update();
+    },
+  };
+}
+
+</script>
+<script>
+'use strict';
+
+const $ = id => document.getElementById(id);
+// A standalone HTML file can be opened locally or served from a static website.
+const local = true;
+const tech = !local && location.pathname === '/technician';
+const enroll = !local && location.pathname === '/enroll';
+const customer = !tech && !enroll;
+const fields = {cable: 'Cable connected', detection: 'Car detected in app', backup: 'Backup visible'};
+const choices = {unknown: 'Not sure', yes: 'Yes', no: 'No'};
+let socket, phase, timer;
+
+const guide = customer && windowsGuide(local, () => send({action: 'ready'}), () => $('cancel').click());
+$('role').textContent = tech ? 'Technician portal' : enroll ? 'Device enrollment' : 'Customer portal';
+const heading = tech ? 'Request a session' : enroll ? 'Enroll this laptop' : 'Get help from your technician';
+const intro = tech ? 'Use your enrolled laptop. The customer decides whether to share their checklist.'
+  : enroll ? 'Only one laptop credential can be enrolled. Choose the built-in authenticator on this device.'
+  : 'Create a private number, then review the request before sharing your answers.';
+
+function checklist(answers) {
+  $('checks').replaceChildren();
+  for (const [key, name] of Object.entries(fields)) {
+    if (customer) {
+      const label = document.createElement('label');
+      const select = document.createElement('select');
+      select.id = key;
+      for (const [value, text] of Object.entries(choices)) select.add(new Option(text, value));
+      label.append(name, select);
+      $('checks').append(label);
+    } else if (answers) {
+      const row = document.createElement('div');
+      row.className = 'answer';
+      const value = document.createElement('strong');
+      value.textContent = choices[answers[key]];
+      row.append(name, value);
+      $('checks').append(row);
+    }
+  }
+}
+
+function render(state, badge, title, description, primary, cancel, seconds) {
+  phase = state;
+  $('heading').textContent = state === 'active' ? 'Support session' : heading;
+  $('intro').textContent = state === 'active' ? 'Both participants can end this session at any time.' : intro;
+  $('badge').className = state === 'active' ? 'live' : seconds ? 'wait' : '';
+  $('badge').textContent = badge;
+  $('title').textContent = title;
+  $('description').textContent = description;
+  $('feedback').textContent = '';
+  $('sent').textContent = '';
+  $('checkIn').hidden = true;
+  $('checkIn').textContent = '';
+  $('shareLink').hidden = !(tech && state === 'ready');
+  $('linkStatus').textContent = '';
+  $('send').disabled = false;
+  $('note').hidden = true;
+  $('note').textContent = '';
+  $('notes').hidden = !(tech && state === 'active');
+  $('ticket').hidden = state !== 'invite';
+  if ($('ticket').hidden) $('code').textContent = '';
+  $('prompt').hidden = $('number').hidden = customer || state !== 'ready';
+  for (const [id, text] of [['primary', primary], ['cancel', cancel]]) {
+    $(id).textContent = text || '';
+    $(id).hidden = !text;
+  }
+  clearInterval(timer);
+  $('clock').hidden = !seconds;
+  if (seconds) {
+    const deadline = performance.now() + seconds * 1000;
+    function tick() {
+      const left = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+      $('clock').textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+      if (left === 0) end('Time expired. Start again with a new number.');
+    }
+    tick();
+    timer = setInterval(tick, 500);
+  }
+}
+
+function ready() {
+  $('number').value = '';
+  $('copy').textContent = 'Copy';
+  $('panelTitle').textContent = customer ? 'Your checklist' : tech ? 'Customer checklist' : 'Keep the device private';
+  $('hint').textContent = customer ? 'These answers stay here until you accept. Choose “Not sure” if you haven’t checked.'
+    : tech ? 'The three answers will appear here only after approval.' :
+    'Use a device-bound credential. Synced passkeys are rejected. The portal keeps only the public credential and its counter.';
+  checklist();
+  if (customer) {
+    render('ready', 'Private', 'Create a session number', 'Share the number directly with your technician. It expires in five minutes.', 'Create number');
+  } else {
+    $('number').type = enroll ? 'password' : 'text';
+    $('number').inputMode = enroll ? 'text' : 'numeric';
+    $('number').maxLength = enroll ? 64 : 11;
+    $('number').placeholder = enroll ? 'Private setup code' : '000 000 000';
+    $('prompt').textContent = enroll ? 'One-time setup code' : 'Customer session number';
+    render('ready', 'Verification required', enroll ? 'Set up technician access' : 'Connect to a customer',
+      enroll ? 'Enter the setup code from your server terminal. It expires after ten minutes.' :
+        'Enter the nine digits the customer shared with you. Confirm your identity when prompted.',
+      enroll ? 'Enroll laptop' : 'Request approval');
+  }
+}
+
+function end(reason) {
+  const previous = socket;
+  socket = null;
+  if (previous) previous.close();
+  $('checks').replaceChildren();
+  $('number').value = '';
+  if (guide) guide.setSession(false);
+  $('hint').textContent = 'If you used RemoteUtility or Radmin VPN, check those apps separately. Closing the portal only stops portal sharing.';
+  render('end', 'Disconnected', 'Portal session closed', reason, enroll ? 'Open technician portal' : 'Start over');
+}
+
+function send(message) {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+  else end('Connection lost. A new session is required.');
+}
+
+async function receive(ws, data) {
+  if (ws !== socket) return;
+  switch (data.event) {
+    case 'challenge': {
+      try {
+        const api = window.PublicKeyCredential;
+        if (!api?.parseCreationOptionsFromJSON) throw new Error();
+        const credential = enroll ?
+          await navigator.credentials.create({publicKey: api.parseCreationOptionsFromJSON(data.options)}) :
+          await navigator.credentials.get({publicKey: api.parseRequestOptionsFromJSON(data.options)});
+        if (ws === socket) send({credential: credential.toJSON()});
+      } catch {
+        if (ws === socket) end('Device check could not finish. Use a current browser on the technician laptop and allow the device prompt.');
+      }
+      break;
+    }
+    case 'invite':
+      render('invite', 'Waiting for technician', 'Your private number', 'Share this only with your technician. Your answers are still private.', null, 'Cancel', data.seconds);
+      $('code').textContent = data.code.match(/.../g).join(' ');
+      break;
+    case 'waiting':
+      render('waiting', 'Approval requested', 'Waiting for the customer', 'Your device was verified. The customer can now accept or deny the request.', null, 'Cancel request', data.seconds);
+      break;
+    case 'review':
+      render('review', 'Device verified', 'Allow your technician to help?', 'Accept to share just the three answers in your checklist with the enrolled Bimmhacks technician. Deny if you weren’t expecting this.', 'Accept and share', 'Deny', data.seconds);
+      $('cancel').focus();
+      break;
+    case 'accepted':
+      render('active', 'Portal connected', tech ? 'Customer approved' : 'You’re sharing your checklist',
+        tech ? 'The customer shared the answers shown here. You can send a suggestion or end the session.' :
+          'Your technician can see your three answers. Use Windows setup to send a readiness update.', null, 'End portal session', data.seconds);
+      if (guide) guide.setSession(true);
+      if (tech) checklist(data.checks);
+      else for (const key of Object.keys(fields)) $(key).disabled = true;
+      $('hint').textContent = 'Answers shared at approval. No live vehicle data is available.';
+      break;
+    case 'ready':
+      $('checkIn').hidden = false;
+      $('checkIn').textContent = 'The customer reports both Windows apps are ready.';
+      break;
+    case 'readySent':
+      guide.acknowledge();
+      break;
+    case 'note':
+      $('note').hidden = false;
+      $('note').textContent = 'From your technician — ' + data.text;
+      break;
+    case 'sent':
+      $('send').disabled = false;
+      $('sent').textContent = 'Suggestion sent.';
+      break;
+    case 'end':
+      end(data.reason);
+  }
+}
+
+$('form').onsubmit = event => {
+  event.preventDefault();
+  if (local) return;
+  if (phase === 'end') {
+    if (enroll) location.assign('/technician');
+    else ready();
+    return;
+  }
+  if (phase === 'review') {
+    const data = {action: 'accept'};
+    for (const key of Object.keys(fields)) data[key] = $(key).value;
+    phase = 'accepting';
+    $('primary').hidden = true;
+    $('cancel').textContent = 'End session';
+    for (const key of Object.keys(fields)) $(key).disabled = true;
+    send(data);
+    return;
+  }
+  if (phase !== 'ready') return;
+  const value = $('number').value.replace(/\s/g, '');
+  if ((tech && !/^\d{9}$/.test(value)) || (enroll && !value)) {
+    $('feedback').textContent = tech ? 'Enter all nine digits.' : 'Enter the private setup code.';
+    $('number').focus();
+    return;
+  }
+  $('number').value = '';
+  const first = customer ? {action: 'invite'} : tech ? {action: 'request', code: value} : {action: 'enroll', token: value};
+  render('starting', 'Connecting', customer ? 'Requesting a number…' : 'Check your device', customer ?
+    'Your answers stay private.' : 'Complete the verification prompt on this laptop.', null, 'Cancel');
+  const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/session');
+  socket = ws;
+  ws.onopen = () => { if (socket === ws) send(first); };
+  ws.onmessage = e => receive(ws, JSON.parse(e.data));
+  ws.onclose = () => { if (socket === ws) end('Disconnected. Check your internet connection and try again.'); };
+};
+$('cancel').onclick = () => {
+  const deny = phase === 'review';
+  if (socket?.readyState === WebSocket.OPEN) send({action: deny ? 'deny' : 'end'});
+  end(deny ? 'Request declined. No answers were shared.' : 'You ended this session.');
+};
+$('send').onclick = () => {
+  $('send').disabled = true;
+  $('sent').textContent = '';
+  send({action: 'note', note: $('advice').value});
+};
+$('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($('code').textContent.replace(/ /g, ''));
+    $('copy').textContent = 'Copied';
+  } catch {
+    $('feedback').textContent = 'Select the number to copy it manually.';
+  }
+};
+const clientURL = location.origin + '/windows';
+if (tech && location.hostname === 'localhost') {
+  $('clientLink').textContent = 'Preview client setup';
+  $('clientLink').onclick = () => window.open(clientURL, '_blank', 'noopener,noreferrer');
+} else if (tech) {
+  $('clientLink').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(clientURL);
+      $('linkStatus').textContent = 'Client setup link copied.';
+    } catch {
+      $('linkStatus').textContent = clientURL;
+    }
+  };
+}
+window.addEventListener('pagehide', () => { if (socket) end('Portal session closed.'); });
+if (local) {
+  $('role').textContent = 'Windows 10 and 11';
+  $('heading').textContent = 'Get ready for remote assistance';
+  $('intro').textContent = 'Prepare your laptop for an appointment with your technician.';
+} else {
+  ready();
+}
+
+</script>
+</body>
+</html>
