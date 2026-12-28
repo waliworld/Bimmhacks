@@ -37,8 +37,8 @@ private struct PocketView: View {
         NavigationStack {
             ScrollViewReader { reader in
                 GeometryReader { bounds in
+                    let wide = bounds.size.width >= 820
                     ScrollView {
-                        let wide = bounds.size.width >= 820
                         let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 18))
                                           : AnyLayout(VStackLayout(spacing: 18))
                         layout {
