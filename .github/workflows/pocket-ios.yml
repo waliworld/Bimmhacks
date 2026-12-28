@@ -1,0 +1,43 @@
+name: Pocket iPhone
+on:
+  push:
+    paths:
+      - 'ios/**'
+      - 'installer/obd_reports.py'
+      - '.github/workflows/pocket-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ios
+            installer/obd_reports.py
+          sparse-checkout-cone-mode: false
+      - name: Test the read-only protocol and report comparison
+        run: |
+          xcodebuild -version
+          POCKET_FIXTURE="$RUNNER_TEMP/example.json" swift test --package-path ios
+          PYTHONPATH=installer python3 - "$RUNNER_TEMP/example.json" <<'PY'
+          import sys
+          from obd_reports import load_report
+          sample = load_report(sys.argv[1])
+          assert sample['module'] == 'MGU' and sample['vin'] == 'WBA12345678901234'
+          assert sample['codes'] == {'AABBCC'}
+          PY
+      - name: Build and verify unsigned iPhone application
+        run: bash ios/build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bimmhacks-Pocket-iPhone-unsigned
+          path: ios/build/Pocket-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
