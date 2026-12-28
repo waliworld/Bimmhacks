@@ -1,4 +1,6 @@
-# Bimmhacks Pocket
+# Bimmhacks Pocket box
+
+For the standalone iPhone and iPad app, see the [native Pocket downloads](https://github.com/waliworld/Bimmhacks/tree/HEAD/downloads/ios/0.2.1). The guide below covers the box-hosted browser interface.
 
 **Yes, Pocket works in Safari on an iPhone.** A configured Pocket box runs the software and handles
 the ENET connection. Your iPhone displays the local page over Wi-Fi. You can also use an Android phone.

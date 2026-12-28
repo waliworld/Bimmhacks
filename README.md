@@ -7,6 +7,17 @@ Bimmhacks remains free. The [BMW service guide](docs/DME-SERVICES.md) explains o
 Look for the version beside the Bimmhacks logo. If you see the older interface, check which folder
 your shortcut opens. An earlier download stays at its original version.
 
+**Pocket for iPhone and iPad · 0.2.1, build 4**
+
+[Download unsigned IPA](https://raw.githubusercontent.com/waliworld/Bimmhacks/297cf51fd4b5bf3bb5d6a6c03d1ebf2d9c7b1868/downloads/ios/0.2.1/Bimmhacks-Pocket-0.2.1-unsigned.ipa) ·
+[Offline test kit](https://raw.githubusercontent.com/waliworld/Bimmhacks/297cf51fd4b5bf3bb5d6a6c03d1ebf2d9c7b1868/downloads/ios/0.2.1/Pocket-0.2.1-Test-Kit.zip) ·
+[Xcode project](https://raw.githubusercontent.com/waliworld/Bimmhacks/297cf51fd4b5bf3bb5d6a6c03d1ebf2d9c7b1868/downloads/ios/0.2.1/Pocket-iOS-0.2.1-Xcode.zip) ·
+[Developer handoff](POCKET-HANDOFF.md) · [Checksums](https://raw.githubusercontent.com/waliworld/Bimmhacks/297cf51fd4b5bf3bb5d6a6c03d1ebf2d9c7b1868/downloads/ios/0.2.1/SHA256SUMS)
+
+Sign the IPA locally before installing on iOS or iPadOS 16+. Open **Home → Try a sample comparison**
+without an adapter. The native app reads the MGU VIN and faults and reviews existing backups.
+It cannot install the Store, enable SSH, capture coding or restore it. See the [native guide](ios/README.md).
+
 The [Recovery 1.32.0 release](https://github.com/waliworld/Bimmhacks/releases/tag/recovery-v1.32.0)
 is an optional standalone checker. The desktop app already includes the checker and the redesign.
 Skip the old patch. **BimmerUtility** remains a separate product. You can compare its NCD exports here.
@@ -46,11 +57,9 @@ from the car's own screen.
   portal, where one enrolled technician can receive an approved checklist and readiness update.
   See the [setup and testing guide](assistance/README.md).
 
-**No laptop? Bimmhacks Pocket** is the phone version, released as its **own** package: a small box (a
-Raspberry Pi) on the ENET cable runs the same engine and serves a lightweight page over its own Wi-Fi —
-root access, the coding backup/restore and the App Store from an iPhone or Android, with the same safety
-gates. Build and use: [docs/POCKET.md](docs/POCKET.md) (`installer/pocket_server.py`,
-`installer/pocket/setup-box.sh`).
+**Pocket box for Safari and Android** runs the desktop engine on a Raspberry Pi connected
+to ENET. Its browser interface and downloads are separate from the native iPhone app.
+See the [Pocket box guide](docs/POCKET.md).
 
 ![Installer window](installer/screenshot.png)
 
@@ -151,6 +160,7 @@ establish that the vehicle will accept a write. See `installer/signer/README.md`
 | `installer/bimmhacks_installer.py` | the installer (window + command line), Python standard library + `cryptography` for root access |
 | `installer/coding_backup.py` | the coding engine: snapshot + NCD backup / verify / restore over ENET |
 | `installer/windows/bootstrap.ps1` | the Windows prerequisite / elevation check behind the `.cmd` |
+| `ios/`, `downloads/ios/` | Native iPhone and iPad source, tests and versioned downloads |
 | `installer/make_client_package.py` | builds the two client zips (PC installer + Pocket box) |
 | `installer/pocket_server.py`, `installer/pocket/` | Bimmhacks Pocket: the box server + phone page (shipped in the Pocket zip) |
 | `tools/idrive7-8-ssh-root/` | the root-access tool (public domain) |
