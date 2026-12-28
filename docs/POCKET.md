@@ -1,18 +1,35 @@
-# Bimmhacks Pocket — the phone version
+# Bimmhacks Pocket
 
-Root access and the on-car **MGU App Store** from a phone, with no laptop: a small box sits on the
-ENET cable and does the work; the phone (iPhone or Android) joins the box's Wi-Fi and presses the
-buttons. The page is lightweight on purpose — the three steps a car needs, and nothing else.
+**Yes, Pocket works in Safari on an iPhone.** A configured Pocket box runs the software and handles
+the ENET connection. Your iPhone displays the local page over Wi-Fi. You can also use an Android phone.
+The desktop update ZIP is for computers and does not install Pocket on the box or phone.
+
+## Open Pocket on iPhone
+
+1. In **Settings → Wi-Fi**, join the private network shown on your Pocket box, usually
+   **Bimmhacks-Pocket**. Stay connected if iOS reports **No Internet Connection**.
+2. In **Safari**, enter the address shown on the box. The default is `http://10.42.0.1:8080/`.
+   Use the full address including `http://` and the port. Allow local network access if prompted.
+3. If the box asks for a PIN, enter it and tap **Connect**. For a PIN containing letters, tap
+   **Use letters and symbols**. The box PIN is separate from the Wi-Fi password.
+4. For a shortcut, tap **Share → Add to Home Screen → Add**. If the option is missing, scroll down
+   in the Share menu and check **Edit Actions**. The shortcut still needs the box and its Wi-Fi.
+
+To save an existing backup, tap **Download backup ZIP**. Look in Safari's downloads or the
+**Files** app's **Downloads** folder. If a preview opens, tap **Share → Save to Files**.
+If a Home Screen shortcut can't save a file, open the same local address directly in Safari.
+
+**If the page stops responding**, check the Wi-Fi network and the box's power. The page checks again
+after you return to Safari. You can also tap **Check connection**. Review **Activity** before repeating
+anything. Work already started on the box can continue while the phone is locked. The page clears
+previous confirmations and never sends a rejected request again when you enter your PIN.
 
 ![Bimmhacks Pocket on a phone](../installer/pocket-screenshot.png)
 
-## Why a box and not a phone app
+## Why the box is required
 
-The car is driven over raw TCP (UDS over HSFZ, port 6801) and SSH. A web page cannot open those
-connections, so no web-app builder can make this run in a browser. A native iPhone app could, but it
-needs a Mac with Xcode, an Apple developer account and App Review before anyone can install it. The
-box runs the exact same code as the desktop installer — the root tool, the coding snapshot, the Store
-installer, the same safety gates — and the phone is only the screen.
+Safari cannot open the raw network connections used by the desktop software. The box handles
+those connections. Plugging ENET directly into the iPhone does not make the web page work on its own.
 
 ## What you need
 
@@ -87,8 +104,7 @@ actions never write.
 
 - One job at a time. The page says *Running: …* while the box works; the activity log is the same
   text the desktop window shows.
-- If the hotspot Wi-Fi has no internet, iOS keeps it for local traffic — that is fine, the page is
-  local. Mobile data stays on for everything else.
+- The local Pocket page works without internet as long as the phone stays on the box's Wi-Fi.
 - The box's own address is 10.42.0.1 in hotspot mode; the car's head unit is at 169.254.36.47 on the
   cable. The root tool reads the head unit's address from the car itself; **Advanced** has an override
   for a bridge or NAT between box and car.
@@ -100,5 +116,7 @@ actions never write.
 ## Security
 
 Anyone on the box's Wi-Fi can press the buttons, including *Flash*. Use a real Wi-Fi password, set a
-`--pin`, and switch the box off when it is not in a car. The PIN is stored in the service file
-(root-only) and asked once per phone.
+`--pin`, and switch the box off when it is not in a car. The box stores the PIN in its service file
+(root-only). The page keeps the PIN in memory and excludes it from download links. Expect to re-enter
+it after a reload or disconnection. The default address uses unencrypted HTTP. Use a trusted private
+network and never expose the box to the internet.

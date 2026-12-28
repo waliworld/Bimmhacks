@@ -110,6 +110,23 @@ class Box(object):
 
 @unittest.skipUnless(HAVE_CRYPTO, "needs the 'cryptography' package")
 class PageAndFields(unittest.TestCase):
+    def test_iphone_home_screen_assets_are_public(self):
+        with Box(pin='2468') as box:
+            status, html = box.call('/', pin='', raw=True)
+            self.assertEqual(status, 200)
+            self.assertIn(b'rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"', html)
+            status, manifest = box.call('/manifest.webmanifest', pin='')
+            self.assertEqual(status, 200)
+            self.assertIn({'src': '/apple-touch-icon.png', 'sizes': '180x180', 'type': 'image/png'},
+                          manifest['icons'])
+            with urlopen('http://127.0.0.1:%d/apple-touch-icon.png' % box.port, timeout=5) as response:
+                self.assertEqual(response.headers.get_content_type(), 'image/png')
+                data = response.read()
+            self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
+            self.assertEqual(int.from_bytes(data[16:20], 'big'), 180)
+            self.assertEqual(int.from_bytes(data[20:24], 'big'), 180)
+            self.assertEqual(box.call('/api/state', pin='')[0], 401)
+
     def test_page_and_state(self):
         with Box() as box:
             st, html = box.call('/', raw=True)

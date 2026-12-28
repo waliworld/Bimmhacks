@@ -523,6 +523,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/icon.svg':
                 with open(os.path.join(PAGE_DIR, 'icon.svg'), 'rb') as f:
                     return self.send_file(f.read(), 'image/svg+xml')
+            if path == '/apple-touch-icon.png':
+                with open(os.path.join(PAGE_DIR, 'apple-touch-icon.png'), 'rb') as f:
+                    return self.send_file(f.read(), 'image/png')
             if not path.startswith('/api/'):
                 return self.send_json({'error': 'Not found.'}, 404)
             if not self.pin_ok(query):
