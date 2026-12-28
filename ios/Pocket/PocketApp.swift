@@ -28,96 +28,237 @@ private struct PocketView: View {
     @State private var selection: PocketModel.Selection = .reference
     @State private var exporting = false
     @State private var saveMessage: String?
-    @State private var showFiles = false
+    @State private var example = false
+    @State private var reportScreen = UUID()
     @State private var confirmExport = false
     @State private var document: ExportFile?
     @FocusState private var editing: Bool
 
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { reader in
-                GeometryReader { bounds in
-                    let wide = bounds.size.width >= 820
-                    ScrollView {
-                        let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 18))
-                                          : AnyLayout(VStackLayout(spacing: 18))
-                        layout {
-                            VStack(alignment: .leading, spacing: 18) {
-                                header
-                                connection
-                                if let report = model.report { results(report) }
-                            }.frame(maxWidth: .infinity)
-                            VStack(alignment: .leading, spacing: 18) {
-                                files.id("files")
-                                if let baseline = model.previous {
-                                    if let manifest = baseline.backup { backup(manifest) }
-                                    compare
-                                }
-                                Text("Pocket reads the head unit only. Reports stay in memory until you save them to Files.")
-                                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
-                            }.frame(maxWidth: .infinity)
-                        }
-                        .padding(16).frame(maxWidth: wide ? 1160 : 620)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .onChange(of: showFiles) { _ in
-                        if !wide { withAnimation { reader.scrollTo("files", anchor: .top) } }
-                    }
-                }
+        TabView(selection: $model.page) {
+            home.tabItem { Label("Home", systemImage: "house.fill") }.tag(PocketModel.Page.home)
+            vehicle.tabItem { Label("Vehicle", systemImage: "car.fill") }.tag(PocketModel.Page.vehicle)
+            reports.id(reportScreen)
+                .tabItem { Label("Reports", systemImage: "doc.text.fill") }.tag(PocketModel.Page.reports)
+            backups.tabItem { Label("Backups", systemImage: "archivebox.fill") }.tag(PocketModel.Page.backups)
+        }
+        .onChange(of: model.page) { _ in editing = false }
+        .sheet(isPresented: $help) { SetupHelp() }
+        .sheet(isPresented: $example) { ExampleReview() }
+        .fileImporter(isPresented: $importing,
+                      allowedContentTypes: importTypes,
+                      allowsMultipleSelection: selection == .ncd) { result in
+            switch result {
+            case .success(let urls): model.importFiles(urls, as: selection)
+            case .failure(let error): model.pickerFailed(selection, error: error)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("Bimmhacks Pocket")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { help = true } label: {
-                        Label("Connection help", systemImage: "questionmark.circle")
-                    }
-                }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") { editing = false }
-                }
+        }
+        .confirmationDialog("This JSON report includes the full VIN and recorded fault codes.",
+                            isPresented: $confirmExport, titleVisibility: .visible) {
+            Button("Save to Files") {
+                guard let report = model.report else { return }
+                do {
+                    saveMessage = nil
+                    document = try ExportFile(report)
+                    exporting = true
+                } catch { saveMessage = "Could not prepare this report." }
             }
-            .sheet(isPresented: $help) { SetupHelp() }
-            .fileImporter(isPresented: $importing,
-                          allowedContentTypes: selection == .ncd ? [.data] : [.json, .plainText],
-                          allowsMultipleSelection: selection == .ncd) { result in
-                switch result {
-                case .success(let urls): model.importFiles(urls, as: selection)
-                case .failure(let error): model.pickerFailed(selection, error: error)
-                }
-            }
-            .confirmationDialog("This JSON report includes the full VIN and recorded fault codes.",
-                                isPresented: $confirmExport, titleVisibility: .visible) {
-                Button("Save to Files") {
-                    guard let report = model.report else { return }
-                    do {
-                        saveMessage = nil
-                        document = try ExportFile(report)
-                        exporting = true
-                    } catch { saveMessage = "Could not prepare this report." }
-                }
-            }
-            .fileExporter(isPresented: $exporting, document: document,
-                          contentType: .json, defaultFilename: "Pocket-MGU-report") { result in
-                document = nil
-                switch result {
-                case .failure: saveMessage = "The report was not saved."
-                case .success: saveMessage = "Report saved to Files."
-                }
+        }
+        .fileExporter(isPresented: $exporting, document: document,
+                      contentType: .json, defaultFilename: "Pocket-MGU-report") { result in
+            document = nil
+            switch result {
+            case .failure: saveMessage = "The report was not saved."
+            case .success: saveMessage = "Report saved to Files."
             }
         }
         .onOpenURL { url in
             guard url.isFileURL else { return }
             editing = false
-            model.importFiles([url], as: .reference)
-            showFiles.toggle()
+            help = false
+            example = false
+            reportScreen = UUID()
+            model.openDocument(url)
         }
         .onChange(of: phase) { phase in
             if phase == .background { model.stop() }
             if phase == .active { model.refresh() }
+        }
+    }
+
+    private var importTypes: [UTType] {
+        switch selection {
+        case .ncd: return [.data]
+        case .manifest: return [.json]
+        case .reference, .second: return [.json, .plainText]
+        }
+    }
+
+    private var home: some View {
+        NavigationStack {
+            Columns {
+                Button { model.page = .vehicle } label: {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "car.fill")
+                            Text("MHD RED  /  ENET").font(.caption.bold()).tracking(1)
+                            Spacer()
+                            Image(systemName: model.link == nil ? "wifi.slash" : "wifi")
+                        }.foregroundStyle(Color(red: 0.66, green: 0.93, blue: 1))
+                        Text("Vehicle diagnostics").font(.title2.bold())
+                        Text(model.progress ?? (model.link == nil
+                             ? "Connect over Wi-Fi to read the VIN and head-unit faults."
+                             : "Confirm the adapter network and read the VIN and head-unit faults."))
+                            .font(.subheadline).foregroundStyle(.white.opacity(0.9))
+                        Label(model.report == nil ? "Open vehicle" : "View last read", systemImage: "arrow.right.circle.fill")
+                            .font(.subheadline.bold()).padding(.top, 2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(.white).padding(20).background(bluePanel)
+                }.buttonStyle(.plain)
+                if model.warning != nil && model.progress == nil {
+                    Button("Review vehicle message") { model.page = .vehicle }
+                }
+            } detail: {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Offline tools").font(.title3.bold())
+                    shortcut("Reports", "Open JSON or TXT and compare fault lists.",
+                             "doc.text.magnifyingglass", .blue, .reports)
+                    shortcut("Backups", "Review CAFD IDs and check existing NCD files.",
+                             "archivebox.fill", .teal, .backups)
+                    exampleButton
+                }
+            }
+            .navigationTitle("Bimmhacks Pocket").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { help = true } label: { Label("Pocket guide", systemImage: "questionmark.circle") }
+                }
+            }
+        }
+    }
+
+    private var bluePanel: some View {
+        RoundedRectangle(cornerRadius: 22)
+            .fill(LinearGradient(colors: [Color(red: 0.06, green: 0.14, blue: 0.28),
+                                         Color(red: 0.06, green: 0.28, blue: 0.68)],
+                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+
+    private func shortcut(_ title: String, _ description: String, _ icon: String, _ color: Color,
+                          _ destination: PocketModel.Page) -> some View {
+        Button { model.page = destination } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon).font(.title2).foregroundStyle(color)
+                    .frame(width: 44, height: 44)
+                    .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title).font(.headline)
+                    Text(description).font(.subheadline).foregroundStyle(.secondary)
+                }.fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+            }.card()
+        }.buttonStyle(.plain).accessibilityIdentifier("home-" + destination.rawValue)
+    }
+
+    private var exampleButton: some View {
+        Button { example = true } label: {
+            Label("Try a sample comparison", systemImage: "play.circle.fill")
+                .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 44)
+        }
+    }
+
+    private var vehicle: some View {
+        NavigationStack {
+            Columns {
+                header
+                connection
+            } detail: {
+                if let report = model.report {
+                    results(report)
+                    Button("Compare with a saved report") {
+                        model.selectSecond(false)
+                        model.page = .reports
+                    }
+                } else {
+                    Text("Live reads require a local ENET connection. You can use Reports and Backups offline.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Vehicle").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { editing = false }
+                }
+            }
+        }
+    }
+
+    private var reports: some View {
+        NavigationStack {
+            Columns {
+                files
+                if model.previous == nil { exampleButton }
+            } detail: {
+                if model.previous != nil {
+                    compare
+                } else if let report = model.report {
+                    results(report)
+                }
+                sessionTools
+            }
+            .navigationTitle("Reports").navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private var backups: some View {
+        NavigationStack {
+            Columns {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("Review a backup", systemImage: "archivebox").font(.headline)
+                    if let manifest = model.manifest {
+                        Text(manifest.maskedVIN).font(.title3.monospaced().bold()).privacySensitive()
+                        if let time = manifest.captureTime { Text(time).font(.footnote).foregroundStyle(.secondary) }
+                    } else {
+                        Text("Tap the backup ZIP in Files to extract it. Open the JSON manifest here, then choose the listed NCD files together.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    if let message = model.backupError { note(message) }
+                    Button { pick(.manifest) } label: {
+                        Label(model.manifest == nil ? "Open backup JSON" : "Replace backup", systemImage: "folder")
+                            .frame(maxWidth: .infinity)
+                    }.buttonStyle(.borderedProminent).controlSize(.large).disabled(busy)
+                    if model.manifest?.dtcs != nil {
+                        Button("Use as report reference") { model.compareManifest() }.disabled(busy)
+                    }
+                    Text("Review only. Pocket cannot capture or restore vehicle coding.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }.card()
+            } detail: {
+                if let data = model.manifest?.backup { backup(data) }
+                sessionTools
+            }
+            .navigationTitle("Backups").navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private var busy: Bool { model.loading || model.progress != nil }
+
+    @ViewBuilder private var sessionTools: some View {
+        if model.loading { ProgressView("Reading files…") }
+        if let progress = model.progress {
+            Button("Vehicle read in progress · \(progress)") { model.page = .vehicle }
+        }
+        if model.previous != nil || model.report != nil || model.manifest != nil ||
+           model.loading || model.fileError != nil || model.backupError != nil {
+            Button(model.loading ? "Cancel and clear session" : "Clear session", role: .destructive) {
+                model.forget()
+                saveMessage = nil
+            }.disabled(model.progress != nil)
+            Text("Clears the live read, reports and backup review from memory. Saved files stay in Files.")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -143,10 +284,7 @@ private struct PocketView: View {
         }
         .foregroundStyle(.white)
         .padding(20)
-        .background(LinearGradient(colors: [Color(red: 0.06, green: 0.14, blue: 0.28),
-                                             Color(red: 0.06, green: 0.28, blue: 0.68)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 22))
+        .background(bluePanel)
     }
 
     private var connection: some View {
@@ -175,7 +313,10 @@ private struct PocketView: View {
                 HStack { ProgressView(); Text(progress).font(.subheadline) }
                 Button("Stop reading") { model.stop() }.buttonStyle(.bordered)
             } else if model.link == nil {
-                Button { model.refresh() } label: {
+                if model.checkedWiFi {
+                    note("No Wi-Fi address found. Join the adapter network in Settings → Wi-Fi. Stay connected if iOS says there is no internet.")
+                }
+                Button { model.checkWiFi() } label: {
                     Label("Check Wi-Fi", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
                 }.buttonStyle(.bordered).controlSize(.large)
             } else {
@@ -210,26 +351,21 @@ private struct PocketView: View {
 
     private var files: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Reports & backups", systemImage: "folder.fill").font(.headline)
+            Label("Reference report", systemImage: "doc.text").font(.headline)
             if let reference = model.previous {
-                Text("Reference file").font(.subheadline.bold()).foregroundStyle(.secondary)
                 summary(reference)
+                if reference.backup != nil {
+                    Button("Review backup contents") { model.reviewBackup() }.disabled(busy)
+                }
             } else {
-                Text("Compare two reports offline or check the NCD files in an existing backup. Open an MGU report or the extracted backup manifest.")
+                Text("Open a saved MGU report, then choose another file for the same VIN or compare it with your last read.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
-            if model.loading { ProgressView("Reading files…") }
             if let message = model.fileError { note(message) }
             Button { pick(.reference) } label: {
                 Label(model.previous == nil ? "Open JSON or TXT" : "Replace reference", systemImage: "doc.badge.plus")
                     .frame(maxWidth: .infinity)
-            }.buttonStyle(.bordered).controlSize(.large).disabled(model.loading || model.progress != nil)
-            if model.previous != nil || model.report != nil || model.loading || model.fileError != nil {
-                Button(model.loading ? "Cancel and clear session" : "Clear session", role: .destructive) {
-                    model.forget()
-                    saveMessage = nil
-                }.disabled(model.progress != nil)
-            }
+            }.buttonStyle(.borderedProminent).controlSize(.large).disabled(busy)
         }.card()
     }
 
@@ -274,7 +410,7 @@ private struct PocketView: View {
                     Text("Second file").tag(true)
                 }.pickerStyle(.segmented)
             }
-            if model.useSecond, let second = model.second { summary(second) }
+            if let current = model.comparedReport { summary(current) }
             Button { pick(.second) } label: {
                 Label(model.second == nil ? "Open second file" : "Replace second file", systemImage: "doc.on.doc")
                     .frame(maxWidth: .infinity)
@@ -366,15 +502,95 @@ private struct SetupHelp: View {
                     }
                 }
                 Section("Offline review") {
-                    Text("Open a JSON or TXT report as the reference, then choose a second report for the same VIN. No adapter is needed.")
-                    Text("For a desktop backup, tap its ZIP in Files to extract it. Open the JSON manifest here, then select all listed NCD files together.")
+                    Text("Under Reports, open a JSON or TXT report as the reference, then choose a second report for the same VIN. No adapter is needed.")
+                    Text("For a desktop backup, tap its ZIP in Files to extract it. Under Backups, open the JSON manifest and select all listed NCD files together.")
                 }
                 Section("What gets saved") {
                     Text("Reports include the full VIN and available head-unit fault codes. They contain no coding data. Choose local storage in Files to keep a copy on this device.")
                 }
             }
-            .navigationTitle("Connection guide").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Pocket guide").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+}
+
+/// Keep both sections reachable on a small phone and use the extra width in a full iPad window.
+private struct Columns<Main: View, Detail: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private let main: Main
+    private let detail: Detail
+
+    init(@ViewBuilder main: () -> Main, @ViewBuilder detail: () -> Detail) {
+        self.main = main()
+        self.detail = detail()
+    }
+
+    var body: some View {
+        GeometryReader { bounds in
+            let wide = bounds.size.width >= 820 && !typeSize.isAccessibilitySize
+            let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+                              : AnyLayout(VStackLayout(spacing: 18))
+            ScrollView {
+                layout {
+                    VStack(alignment: .leading, spacing: 16) { main }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 16) { detail }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(16).frame(maxWidth: wide ? 1160 : 620)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Color(uiColor: .systemGroupedBackground))
+    }
+}
+
+/// This sample uses the real comparison logic without access to any user session.
+private struct ExampleReview: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var partial = false
+
+    var body: some View {
+        let first = Report(vin: "WBA12345678901234", dtcs: ["112233", "AABBCC"], taken: nil, coverage: .complete)
+        let next = Report(vin: first.vin, dtcs: ["112233", "DDEEFF"], taken: nil,
+                          coverage: partial ? .partial : .complete)
+        NavigationStack {
+            List {
+                Section {
+                    Picker("Second scan", selection: $partial) {
+                        Text("Complete").tag(false)
+                        Text("Partial").tag(true)
+                    }.pickerStyle(.segmented)
+                } header: {
+                    Text("Second scan")
+                } footer: {
+                    Text("These fictional reports stay separate from your files and vehicle. Switch scans to see how incomplete data affects the comparison.")
+                }
+                Section("Sample reports") {
+                    row("First scan", first.dtcs)
+                    row("Second scan", next.dtcs)
+                }
+                Section("Comparison") {
+                    if let diff = try? next.compared(to: first) {
+                        row("Only in second", diff.new).accessibilityIdentifier("sample-result")
+                        row("Only in first", diff.absent)
+                        row("In both", diff.repeated)
+                    } else {
+                        Label(ReportError.partial.rawValue, systemImage: "exclamationmark.triangle")
+                            .accessibilityIdentifier("sample-incomplete")
+                    }
+                }
+            }
+            .navigationTitle("Sample comparison").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+
+    private func row(_ title: String, _ codes: [String]?) -> some View {
+        LabeledContent(title) {
+            Text(codes?.joined(separator: "  ") ?? "Unknown").font(.subheadline.monospaced())
         }
     }
 }

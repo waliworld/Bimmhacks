@@ -13,7 +13,7 @@ permissions:
 jobs:
   iphone:
     runs-on: macos-latest
-    timeout-minutes: 22
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,8 +41,8 @@ jobs:
           path: ios/build/Pocket-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
-      - name: Launch on iPhone and iPad simulators
-        timeout-minutes: 14
+      - name: Check offline iPhone navigation and launch on iPad
+        timeout-minutes: 24
         run: |
           set -euo pipefail
           app="$RUNNER_TEMP/SimBuild/Build/Products/Debug-iphonesimulator/Pocket.app"
@@ -72,11 +72,26 @@ jobs:
             sleep 6
             xcrun simctl io "$id" screenshot "$RUNNER_TEMP/Pocket-$family.png"
             xcrun simctl terminate "$id" com.waliworld.BimmhacksPocket
+            if [ "$family" = iPhone ]; then
+              xcodebuild -project ios/Pocket.xcodeproj -scheme Pocket -configuration Debug \
+                -destination "id=$id" -derivedDataPath "$RUNNER_TEMP/SimBuild" \
+                -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Navigation.xcresult" test
+            fi
             xcrun simctl shutdown "$id"
           done
+      - name: Collect navigation screenshots
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/Navigation.xcresult" ]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Navigation.xcresult" \
+              --output-path "$RUNNER_TEMP/NavScreens"
+          fi
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: Pocket-simulators
-          path: ${{ runner.temp }}/Pocket-*.png
+          path: |
+            ${{ runner.temp }}/Pocket-*.png
+            ${{ runner.temp }}/NavScreens/**
           if-no-files-found: error
           retention-days: 14

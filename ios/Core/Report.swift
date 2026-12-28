@@ -9,6 +9,7 @@ enum ReportError: String, LocalizedError {
     case mismatch = "The VINs differ. No comparison was made."
     case missing = "Both reports need a fault list. Missing data does not mean zero faults."
     case partial = "Partial scans cannot establish that a fault is absent. Repeat the read."
+    case manifest = "Choose the JSON manifest from an extracted Bimmhacks backup. Open ordinary reports under Reports."
     case files = "Select exactly the NCD files listed in the original manifest."
     case changed = "The selected files differ from the recorded checksums. Keep your originals."
     var errorDescription: String? { rawValue }

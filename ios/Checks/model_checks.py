@@ -54,10 +54,14 @@ struct ModelChecks {
         let primary = WiFiLink(name: "en0", address: "192.168.5.9", mask: "255.255.255.0", router: "192.168.5.1")
         let other = WiFiLink(name: "en0", address: "192.168.7.9", mask: "255.255.255.0", router: "192.168.7.1")
         let model = PocketModel()
+        check("Starts on Home without the adapter", model.page == .home && model.link == nil)
+        model.checkWiFi()
+        check("Checking with no address gives feedback", model.checkedWiFi)
         model.read()
         check("No read before a Wi-Fi link exists", Adapter.starts == 0)
         NWPathMonitor.path = primary
         model.refresh()
+        check("A fresh Wi-Fi address clears offline guidance", !model.checkedWiFi && model.link == primary)
         model.read()
         model.read()
         check("Single read at a time", Adapter.starts == 1)
@@ -104,6 +108,43 @@ struct ModelChecks {
         try await Task.sleep(nanoseconds: 50_000_000)
         check("Clearing invalidates pending imports", model.previous == nil && !model.loading)
         check("Clear session removes displayed results", model.report == nil && model.fileError == nil)
+        NWPathMonitor.path = nil
+        model.refresh()
+        let starts = Adapter.starts
+        model.openDocument(url)
+        while model.loading { try await Task.sleep(nanoseconds: 1_000_000) }
+        check("Open from Files goes to Reports offline", model.page == .reports && model.previous?.vin == vin)
+        model.importFiles([url], as: .second)
+        while model.loading { try await Task.sleep(nanoseconds: 1_000_000) }
+        let diff = model.comparison
+        model.page = .backups
+        model.importFiles([url], as: .manifest)
+        while model.loading { try await Task.sleep(nanoseconds: 1_000_000) }
+        check("Normal report cannot pass as a backup", model.manifest == nil && model.backupError != nil)
+        check("Backup error leaves report comparison intact", model.fileError == nil && diff != nil && model.comparison == diff)
+        let folder = url.deletingLastPathComponent()
+        let backup = folder.appendingPathComponent("backup.json")
+        let ncd = folder.appendingPathComponent("example.ncd")
+        let fixture = #"{"tool":"bimmhacks coding backup","vin":"WBA12345678901234","dtcs":["112233"],"ncd_files":["example.ncd"]}"#
+        try Data(fixture.utf8).write(to: backup)
+        try Data("demo".utf8).write(to: ncd)
+        model.importFiles([backup], as: .manifest)
+        while model.loading { try await Task.sleep(nanoseconds: 1_000_000) }
+        check("Backup opens separately", model.manifest?.backup != nil && model.backupError == nil && model.comparison == diff)
+        model.importFiles([ncd], as: .ncd)
+        while model.loading { try await Task.sleep(nanoseconds: 1_000_000) }
+        check("Backup tab checks files with no network", model.fileCheck == .namesOnly)
+        model.compareManifest()
+        check("Compare shortcut uses the backup as reference", model.page == .reports && model.previous == model.manifest && model.second == nil)
+        model.reviewBackup()
+        check("Backups shortcut preserves same file result", model.page == .backups && model.fileCheck == .namesOnly)
+        model.pickerFailed(.manifest, error: CocoaError(.fileReadUnknown))
+        check("Replacement failure clears stale file result", model.fileCheck == nil && model.manifest == nil)
+        model.reviewBackup()
+        check("Reference manifest can open directly in Backups", model.manifest != nil && model.backupError == nil)
+        model.forget()
+        check("Clear session clears both tabs", model.manifest == nil && model.previous == nil && model.fileCheck == nil)
+        check("No vehicle reads from offline tools", Adapter.starts == starts)
         print("Model totals", passed, "passed,", failed, "failed")
         if failed > 0 { exit(1) }
     }

@@ -3,7 +3,12 @@ import Network
 
 @MainActor
 final class PocketModel: ObservableObject {
-    enum Selection { case reference, second, ncd }
+    enum Page: String { case home, vehicle, reports, backups }
+    enum Selection { case reference, second, manifest, ncd }
+    @Published var page: Page = .home
+    @Published private(set) var manifest: Report?
+    @Published private(set) var backupError: String?
+    @Published private(set) var checkedWiFi = false
     @Published private(set) var link: WiFiLink?
     @Published var target = ""
     @Published private(set) var progress: String?
@@ -31,10 +36,16 @@ final class PocketModel: ObservableObject {
 
     func refresh() { update(link: .current(monitor.currentPath)) }
 
+    func checkWiFi() {
+        refresh()
+        checkedWiFi = link == nil
+    }
+
     private func update(link current: WiFiLink?) {
         guard current != link else { return }
         let interrupted = active != nil
         stop()
+        checkedWiFi = false
         link = current
         target = current?.suggested ?? ""
         if interrupted { warning = "Wi-Fi changed. The read stopped. Check the new address before starting again." }
@@ -87,11 +98,10 @@ final class PocketModel: ObservableObject {
 
     private func reset(_ selection: Selection) {
         invalidateFiles()
-        fileError = nil
+        setError(nil, for: selection)
         switch selection {
         case .reference:
             previous = nil
-            fileCheck = nil
             second = nil
             comparison = nil
             comparisonError = nil
@@ -101,15 +111,50 @@ final class PocketModel: ObservableObject {
             comparison = nil
             comparisonError = nil
             useSecond = true
+        case .manifest:
+            manifest = nil
+            fileCheck = nil
         case .ncd: fileCheck = nil
         }
+    }
+
+    private func setError(_ message: String?, for selection: Selection) {
+        switch selection {
+        case .reference, .second: fileError = message
+        case .manifest, .ncd: backupError = message
+        }
+    }
+
+    func openDocument(_ url: URL) {
+        guard url.isFileURL else { return }
+        page = .reports
+        importFiles([url], as: .reference)
+    }
+
+    func reviewBackup() {
+        guard let previous, previous.backup != nil, !loading, progress == nil else { return }
+        if manifest != previous {
+            reset(.manifest)
+            manifest = previous
+        }
+        page = .backups
+    }
+
+    func compareManifest() {
+        guard let manifest, !loading, progress == nil else { return }
+        if previous != manifest {
+            reset(.reference)
+            previous = manifest
+            compare()
+        }
+        page = .reports
     }
 
     func pickerFailed(_ selection: Selection, error: Error) {
         let cause = error as NSError
         if cause.domain == NSCocoaErrorDomain && cause.code == NSUserCancelledError { return }
         reset(selection)
-        fileError = "The selected file could not be opened. Check access in Files."
+        setError("The selected file could not be opened. Check access in Files.", for: selection)
     }
 
     func importFiles(_ urls: [URL], as selection: Selection) {
@@ -117,7 +162,7 @@ final class PocketModel: ObservableObject {
         stop()
         reset(selection)
         let token = revision
-        let backup = previous?.backup
+        let backup = manifest?.backup
         loading = true
         fileTask = Task { [weak self] in
             let job = Task.detached(priority: .userInitiated) { () throws -> (Report?, BackupSummary.Check?) in
@@ -126,7 +171,9 @@ final class PocketModel: ObservableObject {
                     return (nil, try ReviewFiles.verify(urls, for: backup))
                 }
                 guard urls.count == 1 else { throw ReportError.format }
-                return (try ReviewFiles.report(at: urls[0]), nil)
+                let report = try ReviewFiles.report(at: urls[0])
+                if selection == .manifest && report.backup == nil { throw ReportError.manifest }
+                return (report, nil)
             }
             let result = await withTaskCancellationHandler(operation: { await job.result },
                                                             onCancel: { job.cancel() })
@@ -138,11 +185,12 @@ final class PocketModel: ObservableObject {
                 switch selection {
                 case .reference: self.previous = value.0
                 case .second: self.second = value.0
+                case .manifest: self.manifest = value.0
                 case .ncd: self.fileCheck = value.1
                 }
                 self.compare()
             case .failure(let error):
-                self.fileError = (error as? ReportError)?.localizedDescription ?? "Could not read the selection. Check the file in Files."
+                self.setError((error as? ReportError)?.localizedDescription ?? "Could not read the selection. Check the file in Files.", for: selection)
             }
         }
     }
@@ -164,6 +212,7 @@ final class PocketModel: ObservableObject {
     func forget() {
         stop()
         reset(.reference)
+        reset(.manifest)
         report = nil
         warning = nil
     }
