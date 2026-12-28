@@ -41,6 +41,17 @@ final class ReviewTests: XCTestCase {
         XCTAssertThrowsError(try ReportImport.text(Data(body.replacingOccurrences(of: "(2)", with: "(3)").utf8)))
     }
 
+    func testCaptureTimes() throws {
+        func time(_ stamp: String) throws -> String? {
+            try ReportImport.text(Data("VIN: \(vin)\nModule: MGU\nTaken: \(stamp)".utf8)).captureTime
+        }
+        XCTAssertEqual(try time("20260301T102304"), "2026-03-01 10:23:04 · Desktop local time")
+        XCTAssertEqual(try time("2026-03-01T10:23:04Z"), try time("2026-03-01T10:23:04.001Z"))
+        XCTAssertNotNil(try time("2026-03-01T10:23:04Z"))
+        XCTAssertNil(try time("20260230T102304"))
+        XCTAssertNil(try time("unknown"))
+    }
+
     func testPlainTextAliases() throws {
         let body = "VIN=\(vin)\necu: MGU\nFault Codes: p0300 U0131-02"
         XCTAssertEqual(try ReportImport.text(Data(body.utf8)).dtcs, ["P0300", "U0131-02"])

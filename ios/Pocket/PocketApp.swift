@@ -293,8 +293,8 @@ private struct PocketView: View {
 
     @ViewBuilder private func summary(_ report: Report) -> some View {
         Text(report.maskedVIN).font(.title3.monospaced().bold()).privacySensitive()
-        if let timestamp = report.taken, let date = ISO8601DateFormatter().date(from: timestamp) {
-            Text(date.formatted()).font(.footnote).foregroundStyle(.secondary)
+        if let time = report.captureTime {
+            Text(time).font(.footnote).foregroundStyle(.secondary)
         }
         if let codes = report.dtcs {
             group("Stored faults", codes)

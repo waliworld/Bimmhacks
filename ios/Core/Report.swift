@@ -25,6 +25,24 @@ struct Report: Equatable {
     let coverage: Coverage
     let backup: BackupSummary?
     var maskedVIN: String { "••••• " + vin.suffix(7) }
+    var captureTime: String? {
+        guard let taken, taken.utf8.count <= 64 else { return nil }
+        if taken.range(of: #"^[0-9]{8}T[0-9]{6}$"#, options: .regularExpression) != nil {
+            // Windows records wall time without a time zone. Keep the original clock reading.
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_US_POSIX")
+            format.timeZone = TimeZone(secondsFromGMT: 0)
+            format.dateFormat = "yyyyMMdd'T'HHmmss"
+            guard let date = format.date(from: taken), format.string(from: date) == taken else { return nil }
+            format.dateFormat = "yyyy-MM-dd HH:mm:ss"
+            return format.string(from: date) + " · Desktop local time"
+        }
+        let format = ISO8601DateFormatter()
+        if let date = format.date(from: taken) { return date.formatted() }
+        format.formatOptions.insert(.withFractionalSeconds)
+        return format.date(from: taken)?.formatted()
+    }
+
     static let limit = 4 * 1024 * 1024
 
     init(vin: String, dtcs: [String]?, taken: String?, coverage: Coverage? = nil,

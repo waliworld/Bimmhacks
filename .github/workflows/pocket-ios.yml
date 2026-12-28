@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   iphone:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
@@ -45,29 +45,34 @@ jobs:
         timeout-minutes: 14
         run: |
           set -euo pipefail
-          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
-          for family in iPhone iPad; do
-          id=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          runtime = "iOS-" + sys.argv[1].replace(".", "-")
-          candidates = [d for k, group in devices.items() if k.endswith(runtime) for d in group
-                        if d["name"].startswith(sys.argv[2])]
-          print(next((d for d in candidates if d["name"] == "iPhone 16"), candidates[0])["udid"])
-          ' "$sdk" "$family")
-          xcrun simctl boot "$id"
-          if [ "$family" = iPhone ]; then
-            xcodebuild -project ios/Pocket.xcodeproj -scheme Pocket -configuration Debug \
-            -destination "id=$id" -derivedDataPath "$RUNNER_TEMP/SimBuild" build
-          fi
-          xcrun simctl bootstatus "$id" -b
           app="$RUNNER_TEMP/SimBuild/Build/Products/Debug-iphonesimulator/Pocket.app"
-          xcrun simctl install "$id" "$app"
-          xcrun simctl launch "$id" com.waliworld.BimmhacksPocket
-          sleep 6
-          xcrun simctl io "$id" screenshot "$RUNNER_TEMP/Pocket-$family.png"
-          xcrun simctl terminate "$id" com.waliworld.BimmhacksPocket
-          xcrun simctl shutdown "$id"
+          for family in iPhone iPad; do
+            id=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          devices = json.load(sys.stdin)["devices"]
+          family = sys.argv[1]
+          versions = sorted((key for key in devices if ".iOS-" in key),
+                            key=lambda key: tuple(map(int, re.findall(r"[0-9]+", key))), reverse=True)
+          for runtime in versions:
+              candidates = [d for d in devices[runtime] if d["name"].startswith(family)]
+              if candidates:
+                  print(next((d for d in candidates if d["name"] == "iPhone 16"), candidates[0])["udid"])
+                  break
+          else:
+              raise SystemExit("No available " + family + " simulator")
+          ' "$family")
+            xcrun simctl boot "$id"
+            if [ "$family" = iPhone ]; then
+              xcodebuild -project ios/Pocket.xcodeproj -scheme Pocket -configuration Debug \
+                -destination "id=$id" -derivedDataPath "$RUNNER_TEMP/SimBuild" build
+            fi
+            xcrun simctl bootstatus "$id" -b
+            xcrun simctl install "$id" "$app"
+            xcrun simctl launch "$id" com.waliworld.BimmhacksPocket
+            sleep 6
+            xcrun simctl io "$id" screenshot "$RUNNER_TEMP/Pocket-$family.png"
+            xcrun simctl terminate "$id" com.waliworld.BimmhacksPocket
+            xcrun simctl shutdown "$id"
           done
       - uses: actions/upload-artifact@v4
         with:
