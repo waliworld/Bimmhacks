@@ -10,7 +10,7 @@ xcodebuild -project Pocket.xcodeproj -scheme Pocket -configuration Release \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 app="$out/DerivedData/Build/Products/Release-iphoneos/Pocket.app"
 test -x "$app/Pocket"
-xcrun lipo -verify_arch arm64 "$app/Pocket"
+xcrun lipo "$app/Pocket" -verify_arch arm64
 plutil -lint "$app/Info.plist" "$app/PrivacyInfo.xcprivacy"
 plutil -extract NSLocalNetworkUsageDescription raw "$app/Info.plist"
 test -f "$app/Assets.car"

@@ -41,3 +41,32 @@ jobs:
           path: ios/build/Pocket-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
+      - name: Launch on an iPhone simulator
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          id=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          runtime = "iOS-" + sys.argv[1].replace(".", "-")
+          candidates = [d for k, group in devices.items() if k.endswith(runtime) for d in group
+                        if d["name"].startswith("iPhone")]
+          print(next((d for d in candidates if d["name"] == "iPhone 16"), candidates[0])["udid"])
+          ' "$sdk")
+          xcrun simctl boot "$id"
+          xcodebuild -project ios/Pocket.xcodeproj -scheme Pocket -configuration Debug \
+            -destination "id=$id" -derivedDataPath "$RUNNER_TEMP/SimBuild" build
+          xcrun simctl bootstatus "$id" -b
+          app="$RUNNER_TEMP/SimBuild/Build/Products/Debug-iphonesimulator/Pocket.app"
+          xcrun simctl install "$id" "$app"
+          xcrun simctl launch "$id" com.waliworld.BimmhacksPocket
+          sleep 6
+          xcrun simctl io "$id" screenshot "$RUNNER_TEMP/Pocket.png"
+          xcrun simctl terminate "$id" com.waliworld.BimmhacksPocket
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pocket-iPhone-simulator
+          path: ${{ runner.temp }}/Pocket.png
+          if-no-files-found: error
+          retention-days: 14

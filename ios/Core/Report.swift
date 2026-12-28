@@ -33,12 +33,21 @@ struct Report: Equatable {
 
     static func load(_ data: Data) throws -> Report {
         guard data.count <= limit else { throw ReportError.size }
-        guard let record = try? JSONDecoder().decode(Manifest.self, from: data),
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let record = try? JSONDecoder().decode(Manifest.self, from: data),
               record.module?.uppercased() == "MGU" ||
               (record.module == nil && record.tool == "bimmhacks coding backup")
         else { throw ReportError.format }
         let vin = record.vin.uppercased()
-        guard validVIN(vin) else { throw ReportError.vin }
+        guard record.vin.utf8.count == 17, validVIN(vin) else { throw ReportError.vin }
+        // Refuse ambiguous exports instead of silently ignoring conflicting identity or fault fields.
+        if let nested = root["vehicle"] {
+            guard let vehicle = nested as? [String: Any],
+                  vehicle["vin"] == nil || (vehicle["vin"] as? String)?.uppercased() == vin,
+                  vehicle["module"] == nil || (vehicle["module"] as? String)?.uppercased() == "MGU",
+                  vehicle["dtcs"] == nil else { throw ReportError.format }
+        }
+        guard root["faults"] == nil, root["fault_codes"] == nil else { throw ReportError.format }
         let codes = record.dtcs?.map { $0.uppercased() }
         if let codes {
             guard codes.count <= 5000, codes.allSatisfy({ code in

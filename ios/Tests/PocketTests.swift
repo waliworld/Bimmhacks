@@ -94,4 +94,9 @@ final class PocketTests: XCTestCase {
         XCTAssertThrowsError(try Report.load(Data(#"{"module":"MGU","vin":"WBA12345678901234","dtcs":["BAD"]}"#.utf8)))
         XCTAssertThrowsError(try Report.load(Data(count: Report.limit + 1)))
     }
+
+    func testConflictingIdentityFields() {
+        XCTAssertThrowsError(try Report.load(Data(#"{"module":"MGU","vin":"WBA12345678901234","vehicle":{"vin":"WBA12345678901235"}}"#.utf8)))
+        XCTAssertThrowsError(try Report.load(Data(#"{"module":"MGU","vin":"WBA12345678901234","dtcs":[],"faults":["AFFE44"]}"#.utf8)))
+    }
 }
