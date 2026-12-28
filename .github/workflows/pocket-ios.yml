@@ -13,7 +13,7 @@ permissions:
 jobs:
   iphone:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,32 +41,37 @@ jobs:
           path: ios/build/Pocket-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
-      - name: Launch on an iPhone simulator
-        timeout-minutes: 7
+      - name: Launch on iPhone and iPad simulators
+        timeout-minutes: 14
         run: |
           set -euo pipefail
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          for family in iPhone iPad; do
           id=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           devices = json.load(sys.stdin)["devices"]
           runtime = "iOS-" + sys.argv[1].replace(".", "-")
           candidates = [d for k, group in devices.items() if k.endswith(runtime) for d in group
-                        if d["name"].startswith("iPhone")]
+                        if d["name"].startswith(sys.argv[2])]
           print(next((d for d in candidates if d["name"] == "iPhone 16"), candidates[0])["udid"])
-          ' "$sdk")
+          ' "$sdk" "$family")
           xcrun simctl boot "$id"
-          xcodebuild -project ios/Pocket.xcodeproj -scheme Pocket -configuration Debug \
+          if [ "$family" = iPhone ]; then
+            xcodebuild -project ios/Pocket.xcodeproj -scheme Pocket -configuration Debug \
             -destination "id=$id" -derivedDataPath "$RUNNER_TEMP/SimBuild" build
+          fi
           xcrun simctl bootstatus "$id" -b
           app="$RUNNER_TEMP/SimBuild/Build/Products/Debug-iphonesimulator/Pocket.app"
           xcrun simctl install "$id" "$app"
           xcrun simctl launch "$id" com.waliworld.BimmhacksPocket
           sleep 6
-          xcrun simctl io "$id" screenshot "$RUNNER_TEMP/Pocket.png"
+          xcrun simctl io "$id" screenshot "$RUNNER_TEMP/Pocket-$family.png"
           xcrun simctl terminate "$id" com.waliworld.BimmhacksPocket
+          xcrun simctl shutdown "$id"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: Pocket-iPhone-simulator
-          path: ${{ runner.temp }}/Pocket.png
+          name: Pocket-simulators
+          path: ${{ runner.temp }}/Pocket-*.png
           if-no-files-found: error
           retention-days: 14

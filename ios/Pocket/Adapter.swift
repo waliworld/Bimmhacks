@@ -117,14 +117,17 @@ final class Adapter {
                     self.receive()
                 }
             } catch {
-                self.finish(error.localizedDescription)
+                self.finish(error.localizedDescription, partial: (error as? ReadFailure) == .partial)
             }
         }
     }
 
-    private func finish(_ problem: String?, codes: [String]? = nil) {
+    private func finish(_ problem: String?, codes: [String]? = nil, partial: Bool = false) {
         guard !finished else { return }
-        let report = vin.map { Report(vin: $0, dtcs: codes, taken: ISO8601DateFormatter().string(from: Date())) }
+        let report = vin.map {
+            Report(vin: $0, dtcs: codes, taken: ISO8601DateFormatter().string(from: Date()),
+                   coverage: partial ? .partial : codes == nil ? .unavailable : .complete)
+        }
         let done = completion
         cancel()
         done?(report, problem)

@@ -6,6 +6,8 @@ enum ReadFailure: String, LocalizedError {
     case badVIN = "The head unit returned an invalid VIN."
     case timeout = "No response. Check the adapter address, ignition and Local Network permission."
     case connection = "Connection ended. Verify the ENET address and close other diagnostic apps."
+    case partial = "Partial scan. The head unit did not cover both pending and confirmed faults. The fault count is unknown."
+    case inconsistent = "The head unit returned inconsistent fault status data. Repeat the read before comparing."
     var errorDescription: String? { rawValue }
 }
 
@@ -40,10 +42,14 @@ enum HeadUnitRead: Equatable {
             return .vin(value)
         case .faults:
             guard payload.count >= 3, payload.starts(with: [0x59, 0x02]),
-                  payload[2] & 0x0c != 0, (payload.count - 3) % 4 == 0,
+                  (payload.count - 3) % 4 == 0,
                   payload.count <= 3 + 4 * 5000 else { throw ReadFailure.malformed }
+            // A partial or inconsistent list cannot be used to establish an absence.
+            let requested: UInt8 = 0x0c
+            guard payload[2] & requested == requested else { throw ReadFailure.partial }
             var codes: Set<String> = []
             for i in stride(from: 3, to: payload.count, by: 4) {
+                guard payload[i + 3] & requested != 0 else { throw ReadFailure.inconsistent }
                 let code = payload[i..<(i + 3)].map { String(format: "%02X", $0) }.joined()
                 codes.insert(code)
             }

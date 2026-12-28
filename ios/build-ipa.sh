@@ -13,6 +13,16 @@ test -x "$app/Pocket"
 xcrun lipo "$app/Pocket" -verify_arch arm64
 plutil -lint "$app/Info.plist" "$app/PrivacyInfo.xcprivacy"
 plutil -extract NSLocalNetworkUsageDescription raw "$app/Info.plist"
+python3 - "$app/Info.plist" <<'PYTHON'
+import plistlib, sys
+with open(sys.argv[1], "rb") as stream:
+    info = plistlib.load(stream)
+assert sorted(info["UIDeviceFamily"]) == [1, 2]
+assert info["LSSupportsOpeningDocumentsInPlace"]
+assert any(entry.get("CFBundleTypeRole") == "Viewer" and
+           {"public.json", "public.plain-text"}.issubset(entry.get("LSItemContentTypes", []))
+           for entry in info["CFBundleDocumentTypes"])
+PYTHON
 test -f "$app/Assets.car"
 test ! -e "$app/embedded.mobileprovision"
 mkdir "$stage/Payload"
