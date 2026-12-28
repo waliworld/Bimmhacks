@@ -144,6 +144,18 @@ class PageAndFields(unittest.TestCase):
                 self.assertEqual(box.call(p, raw=True)[0], 200, p)
             self.assertEqual(box.call('/nope', raw=True)[0], 404)
 
+    def test_activity_session_identifies_a_box_restart(self):
+        sessions = []
+        for _ in range(2):
+            with Box() as box:
+                box.srv.pocket.log('first')
+                session = box.call('/api/state')[1]['session']
+                activity = box.call('/api/log?since=0')[1]
+                self.assertEqual(activity['session'], session)
+                self.assertEqual(activity['lines'], ['first'])
+                sessions.append(session)
+        self.assertNotEqual(*sessions)
+
     def test_car_fields_are_validated_and_saved(self):
         with Box() as box:
             st, r = box.call('/api/car', {'vin': VIN.lower(), 'arch': 'id8-bcp', 'ip': '192.168.4.9', 'gateway': '169.254.1.2'})

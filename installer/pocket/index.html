@@ -152,6 +152,7 @@
       <div><label class="f" for="arch">Head unit</label><select id="arch"></select></div>
       <div><label class="f" for="ip">IP address</label><input id="ip" inputmode="url" autocorrect="off" autocapitalize="none" autocomplete="off" placeholder="169.254.36.47"></div>
     </div>
+    <div class="line" id="save-status" role="status" hidden></div>
     <div class="line" id="keyline">No SSH key on the box yet - the root-access step writes it.</div>
     <details>
       <summary>Advanced</summary>
@@ -248,6 +249,7 @@
   'use strict';
   var $ = function (s) { return document.querySelector(s); };
   var cursor = 0, lastAt = 0, state = null, polling = false;
+  var logSession = null, editRevision = 0, saving = false, queued = null, awaitingState = false;
   var pin = '', view = 'connecting', generation = 0, retryTimer, resumeAt = null;
   // Retire the persistent PIN from older versions. Keep it only in this page's memory.
   try { localStorage.removeItem('pocket_pin'); } catch (e) {}
@@ -264,9 +266,26 @@
   };
   var NEEDS_BACKUP = { 'root-flash': true, 'root-fix-key': true };
 
+  function resetActivity() {
+    logSession = null;
+    cursor = lastAt = 0;
+    $('#log').textContent = '';
+  }
+
+  function boxRestarted() {
+    resetActivity();
+    resumeAt = null;
+    disconnect('connecting');
+    if (document.activeElement) { document.activeElement.blur(); }
+    retryTimer = setTimeout(poll, 0);
+  }
+
   function disconnect(next) {
     // A request begun before Safari suspended the page must never restore stale controls.
     generation++;
+    queued = null;
+    saving = awaitingState = false;
+    $('#save-status').hidden = true;
     clearTimeout(retryTimer);
     polling = false;
     state = null;
@@ -297,8 +316,7 @@
     if (next !== 'connecting') {
       pin = '';
       resumeAt = null;
-      cursor = lastAt = 0;
-      $('#log').textContent = '';
+      resetActivity();
     }
   }
 
@@ -384,24 +402,31 @@
   }
   $('#vin').addEventListener('input', clearVehicleConfirmations);
 
-  function render(s) {
+  function updateButtons(s) {
+    document.querySelectorAll('[data-run]').forEach(function (b) {
+      var gated = NEEDS_BACKUP[b.dataset.run] && !$('#backup').checked;
+      b.disabled = !!s.busy || gated || awaitingState;
+    });
+  }
+
+  function render(s, freshFields) {
     if (state && state.car.vin !== s.car.vin) { clearVehicleConfirmations(); }
     var updateFiles = !state || JSON.stringify(state.snapshots) !== JSON.stringify(s.snapshots);
     state = s;
     var chip = $('#chip'); chip.textContent = s.chip[0]; chip.className = 'chip ' + s.chip[1];
     $('#bar').style.display = s.busy ? 'block' : 'none';
     $('#busy').textContent = s.busy ? ('Running: ' + s.busy + (s.since ? ' · ' + Math.round(s.since) + 's' : '')) : '';
-    document.querySelectorAll('[data-run]').forEach(function (b) {
-      var gated = NEEDS_BACKUP[b.dataset.run] && !$('#backup').checked;
-      b.disabled = !!s.busy || gated;
-    });
     var c = s.car;
-    ['vin', 'ip', 'gateway', 'key'].forEach(function (f) {
-      var el = $('#' + f); if (document.activeElement !== el) { el.value = c[f] === 'auto' && f === 'gateway' ? '' : (c[f] || ''); }
-    });
-    fill('#arch', s.arches, c.arch);
-    $('#root_ip_override').checked = !!c.root_ip_override;
-    if (document.activeElement !== $('#our_repo')) { $('#our_repo').value = c.our_repo || ''; }
+    if (freshFields) {
+      awaitingState = false;
+      $('#save-status').hidden = true;
+      ['vin', 'ip', 'gateway', 'key'].forEach(function (f) {
+        var el = $('#' + f); if (document.activeElement !== el) { el.value = c[f] === 'auto' && f === 'gateway' ? '' : (c[f] || ''); }
+      });
+      fill('#arch', s.arches, c.arch);
+      $('#root_ip_override').checked = !!c.root_ip_override;
+      if (document.activeElement !== $('#our_repo')) { $('#our_repo').value = c.our_repo || ''; }
+    }
     if (!$('#sources').childNodes.length) {
       s.sources.forEach(function (src) {
         var d = document.createElement('div');
@@ -423,6 +448,7 @@
         $('#sources').appendChild(d);
       });
     }
+    updateButtons(s);
     var k = $('#keyline');
     if (c.key_ok) {
       if (!k.firstElementChild) {
@@ -485,20 +511,33 @@
 
   async function poll() {
     if (polling || document.hidden || view === 'pin') { return; }
-    var started = generation;
+    var started = generation, revision = editRevision;
     polling = true;
     try {
       var s = await api('/api/state');
       if (!s || started !== generation) { return; }
       if (!s.ok || !s.car || !s.box) { disconnect('offline'); return; }
-      render(s);
+      if ((logSession && s.session !== logSession) || s.log_total < cursor) {
+        boxRestarted();
+        return;
+      }
+      logSession = s.session || null;
+      render(s, !saving && revision === editRevision);
       view = 'ready';
       $('#connection').hidden = true;
       $('#dashboard').hidden = false;
       if (resumeAt && resumeAt.vin === s.car.vin) { window.scrollTo(0, resumeAt.y); }
       resumeAt = null;
       var l = await api('/api/log?since=' + cursor);
-      if (l && l.ok && started === generation) { appendLog(l.lines); cursor = l.next; }
+      if (l && l.ok && started === generation) {
+        // A restart between state and log responses can reuse the same cursor value.
+        if ((logSession && l.session !== logSession) || l.next < cursor) {
+          boxRestarted();
+          return;
+        }
+        appendLog(l.lines);
+        cursor = l.next;
+      }
     } catch (error) {
       if (started === generation) { disconnect('offline'); }
     } finally {
@@ -540,18 +579,37 @@
              root_ip_override: $('#root_ip_override').checked, our_repo: $('#our_repo').value.trim() };
   }
 
-  function saveCar() {
+  async function saveCar() {
     if (view !== 'ready') { return; }
-    api('/api/car', { method: 'POST', body: carFields() }).then(function (r) {
-      if (!r) { return; }
-      if (!r.ok) { toast(r.error, 'err'); } else { poll(); }
-    });
+    queued = carFields();
+    editRevision++;
+    awaitingState = true;
+    clearVehicleConfirmations();
+    updateButtons(state);
+    $('#save-status').textContent = 'Saving settings…';
+    $('#save-status').hidden = false;
+    if (saving) { return; }
+
+    // Keep one write in flight. Further changes replace the queued snapshot.
+    var started = generation;
+    saving = true;
+    while (queued) {
+      var fields = queued;
+      queued = null;
+      var r = await api('/api/car', { method: 'POST', body: fields });
+      if (!r || started !== generation) { return; }
+      if (!r.ok && !queued) { toast(r.error || 'Settings could not be saved.', 'err'); }
+    }
+    saving = false;
+    // Ignore state requests that began before the last save completed.
+    editRevision++;
+    poll();
   }
   ['vin', 'arch', 'ip', 'gateway', 'key', 'root_ip_override', 'our_repo'].forEach(function (f) { $('#' + f).addEventListener('change', saveCar); });
-  $('#backup').addEventListener('change', function () { if (state) { render(state); } });
+  $('#backup').addEventListener('change', function () { if (state) { updateButtons(state); } });
 
   function run(action, btn) {
-    if (view !== 'ready') { return; }
+    if (view !== 'ready' || awaitingState) { return; }
     var body = { action: action, car: carFields() };
     var what = '';
     if (NEEDS_BACKUP[action]) {

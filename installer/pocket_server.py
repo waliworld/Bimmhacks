@@ -141,6 +141,7 @@ class Pocket(object):
 
     def __init__(self, pin=None, backups=None, store=None):
         self.lock = threading.Lock()
+        self.session_id = os.urandom(16).hex()  # identifies the log lifetime, never used for access
         self.lines = []
         self.dropped = 0            # lines trimmed from the front (cursors are absolute)
         self.busy = None
@@ -227,7 +228,7 @@ class Pocket(object):
         return {
             'version': bi.VERSION,
             'busy': busy, 'since': round(time.time() - started, 1) if started else None,
-            'last': last, 'chip': chip, 'log_total': total,
+            'last': last, 'chip': chip, 'log_total': total, 'session': self.session_id,
             'car': self.car(), 'arches': list(bi.ARCHES), 'sources': SOURCES,
             'box': {'host': socket.gethostname(), 'addresses': addrs,
                     'enet': [a for _, a in addrs if a.startswith('169.254.')],
@@ -538,7 +539,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     since = 0
                 lines, nxt = self.pocket.log_since(since)
-                return self.send_json({'lines': lines, 'next': nxt})
+                return self.send_json({'lines': lines, 'next': nxt, 'session': self.pocket.session_id})
             if path == '/api/download':
                 if query.get('backup'):
                     name, data = self.pocket.snapshot_zip(query['backup'][0])
