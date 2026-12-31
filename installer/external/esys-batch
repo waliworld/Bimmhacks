@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""esys-batch - drive E-Sys client-server BATCH mode as Bimmhacks' external coding tool.
+
+coding_external.py invokes this (a `type: command` tool) to delegate the security-gated coding
+backup / restore to E-Sys. E-Sys carries its OWN authorization (a BMW backend / entitled-operator
+login, or a module that codes offline); Bimmhacks never holds a BMW credential and never signs
+coding itself. This wrapper only starts/uses E-Sys's batch interface and maps its result to the
+contract coding_external.py expects (exit 0, and for restore a "RESTORE OK" line).
+
+    esys-batch backup  --vin <VIN> --ip <IP> --out <ncd_path>   # E-Sys reads coding -> writes .ncd
+    esys-batch restore --vin <VIN> --ip <IP> --in  <ncd_path>   # E-Sys Code FDL writes the .ncd back
+
+E-Sys has no single fixed command line - the batch invocation is version-specific - so you supply
+the exact command ONCE, either through the environment:
+
+    BIMMHACKS_ESYS_BACKUP_CMD    full E-Sys batch command that READS coding into an .ncd
+    BIMMHACKS_ESYS_RESTORE_CMD   full E-Sys batch command that runs Code FDL from an .ncd
+    BIMMHACKS_ESYS_TIMEOUT       seconds to allow (default 600)
+
+...or by filling the OPERATOR SEAM below. In either form the placeholders {vin} {ip} {ncd} are
+substituted (the command is split with shell rules; quote paths with spaces).
+
+BOUNDARY (deliberate): this wrapper drives E-Sys's *authorized* write path only. It does NOT turn
+on local NCD signing (E-Sys' USE_LOCAL_NCD) and it does not read BMW's PSdZData `security/sec_*`
+key material - that is the protection BMW's secure coding enforces, and it is out of scope here.
+If a configured command tries to enable local signing, this wrapper refuses to run it.
+"""
+import argparse
+import os
+import shlex
+import subprocess
+import sys
+
+# E-Sys' flag for signing NCDs locally (instead of via the authorized backend). Out of scope here.
+LOCAL_SIGNING_TOKEN = 'USE_LOCAL_NCD'
+
+
+def _warn(msg):
+    sys.stderr.write('esys-batch: ' + msg + '\n')
+
+
+# ---- OPERATOR SEAM ------------------------------------------------------------------------------
+# Prefer the BIMMHACKS_ESYS_*_CMD environment variables above. If you would rather hard-wire the
+# command here, return a list[str] using {vin} {ip} {ncd} placeholders; return None to fall back to
+# the environment. The exact argv depends on your E-Sys version - take it from your E-Sys batch docs.
+# Examples (ILLUSTRATIVE ONLY - not a working command; replace with your version's real batch call):
+#   return ['/opt/esys/EsysBatchClient', 'readCoding', '-host', '{ip}', '-vin', '{vin}', '-out', '{ncd}']
+#   return ['/opt/esys/EsysBatchClient', 'codeFDL',    '-host', '{ip}', '-vin', '{vin}', '-in',  '{ncd}']
+def operator_backup_cmd():
+    return None
+
+
+def operator_restore_cmd():
+    return None
+# -------------------------------------------------------------------------------------------------
+
+
+def _configured_cmd(op):
+    """The operator seam, else the BIMMHACKS_ESYS_<OP>_CMD env var. Returns list[str] or None."""
+    seam = operator_backup_cmd() if op == 'backup' else operator_restore_cmd()
+    if seam:
+        return list(seam)
+    raw = os.environ.get('BIMMHACKS_ESYS_%s_CMD' % op.upper())
+    return shlex.split(raw) if raw else None
+
+
+def _subst(cmd, vin, ip, ncd):
+    out = []
+    for arg in cmd:
+        out.append(arg.replace('{vin}', vin or '').replace('{ip}', ip or '').replace('{ncd}', ncd or ''))
+    return out
+
+
+def _refuses_local_signing(parts):
+    """Enforce the boundary: never drive E-Sys' local NCD signing from here."""
+    if LOCAL_SIGNING_TOKEN in os.environ:
+        _warn('refusing to run: %s is set in the environment. This wrapper drives E-Sys\' authorized '
+              'write path only (BMW backend / entitled-operator login), not local NCD signing.'
+              % LOCAL_SIGNING_TOKEN)
+        return True
+    if any(LOCAL_SIGNING_TOKEN in p for p in parts):
+        _warn('refusing to run: the configured command enables %s (local NCD signing), which is out of '
+              'scope. Use E-Sys with its own BMW backend / entitled-operator authorization.'
+              % LOCAL_SIGNING_TOKEN)
+        return True
+    return False
+
+
+def _run(op, vin, ip, ncd):
+    cmd = _configured_cmd(op)
+    if not cmd:
+        _warn('E-Sys %s is not configured. Set BIMMHACKS_ESYS_%s_CMD to your E-Sys batch command (or '
+              'fill the OPERATOR SEAM in this file). Nothing was done.' % (op, op.upper()))
+        return 3
+    if _refuses_local_signing(cmd):
+        return 2
+    argv = _subst(cmd, vin, ip, ncd)
+    if _refuses_local_signing(argv):      # re-check after substitution
+        return 2
+    try:
+        result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                universal_newlines=True,
+                                timeout=int(os.environ.get('BIMMHACKS_ESYS_TIMEOUT', '600')))
+    except (OSError, subprocess.SubprocessError) as e:
+        _warn('E-Sys batch failed to run: %s' % e)
+        return 1
+    for line in (result.stdout or '').splitlines():
+        print('  [esys] ' + line)
+    return result.returncode
+
+
+def cmd_backup(a):
+    rc = _run('backup', a.vin, a.ip, a.out)
+    if rc:
+        return rc
+    if not os.path.isfile(a.out):
+        _warn('E-Sys reported success but wrote no .ncd at %s' % a.out)
+        return 1
+    print('BACKUP OK %s' % a.out)
+    return 0
+
+
+def cmd_restore(a):
+    if not a.inp or not os.path.isfile(a.inp):
+        _warn('restore: .ncd not found: %s' % a.inp)
+        return 2
+    rc = _run('restore', a.vin, a.ip, a.inp)
+    if rc:
+        return rc
+    print('RESTORE OK')
+    return 0
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog='esys-batch')
+    sub = p.add_subparsers(dest='cmd', required=True)
+    b = sub.add_parser('backup')
+    b.add_argument('--vin'); b.add_argument('--ip'); b.add_argument('--out', required=True)
+    b.set_defaults(fn=cmd_backup)
+    r = sub.add_parser('restore')
+    r.add_argument('--vin'); r.add_argument('--ip'); r.add_argument('--in', dest='inp', required=True)
+    r.set_defaults(fn=cmd_restore)
+    a = p.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

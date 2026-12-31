@@ -1,0 +1,13 @@
+{
+  "_comment": "SAMPLE ONLY (E-Sys batch variant). Copy to installer/mgu-coding-tool.json (git-ignored, never shipped) and set the absolute path to installer/external/esys-batch. This points the backup/restore handoff at E-Sys' client-server batch mode via the esys-batch wrapper. Holds NO credential - E-Sys carries its own authorization (BMW backend / entitled-operator login). You still supply E-Sys' exact batch command once via BIMMHACKS_ESYS_BACKUP_CMD / BIMMHACKS_ESYS_RESTORE_CMD (or the OPERATOR SEAM in esys-batch). Delete 'backup' to keep the keyless 0x22 backup; delete 'restore' to fall back to the signer. See installer/external/README.md.",
+  "type": "command",
+  "backup": {
+    "command": ["/absolute/path/to/installer/external/esys-batch", "backup", "--vin", "{vin}", "--ip", "{ip}", "--out", "{ncd_out}"],
+    "timeout": 600
+  },
+  "restore": {
+    "command": ["/absolute/path/to/installer/external/esys-batch", "restore", "--vin", "{vin}", "--ip", "{ip}", "--in", "{ncd_in}"],
+    "success_regex": "RESTORE OK",
+    "timeout": 600
+  }
+}

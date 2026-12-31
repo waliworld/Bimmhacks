@@ -39,6 +39,41 @@ After an external restore, verify coding and CAFD versions after restart. The St
 3. The output of `python3 installer/coding_external.py` lists configured operations. The vehicle still needs
    to authorize the operation and the operator must verify the result.
 
+## Driving E-Sys (batch mode)
+
+E-Sys is the one mainstream coding tool with a scriptable interface — its **client-server batch
+mode** (a batch server plus a command-line client that runs **Code FDL** from a saved `.ncd`).
+BimmerUtility and BimmerCode are GUI-only, so the adapter can't drive them; keep those for manual
+NCD compare / editing.
+
+The `esys-batch` wrapper (`installer/external/esys-batch`) adapts E-Sys' batch call to the contract
+above (exit 0, and `RESTORE OK` for a restore). Wire it up:
+
+1. `cp installer/mgu-coding-tool.esys.sample.json installer/mgu-coding-tool.json` and set the
+   absolute path to `installer/external/esys-batch`.
+2. Give the wrapper E-Sys' **exact batch command** once — the argv is E-Sys-version-specific, so it
+   isn't hard-coded. Either export it (placeholders `{vin} {ip} {ncd}` are substituted):
+
+   ```
+   BIMMHACKS_ESYS_BACKUP_CMD   = <your E-Sys batch command to READ coding into an .ncd>
+   BIMMHACKS_ESYS_RESTORE_CMD  = <your E-Sys batch command to run Code FDL from an .ncd>
+   BIMMHACKS_ESYS_TIMEOUT      = 600   # optional
+   ```
+
+   or fill the `OPERATOR SEAM` in `esys-batch`. Take the batch command from your E-Sys version's
+   own batch/programming docs.
+3. `python3 installer/coding_external.py` should then list `backup, restore`.
+
+**Authorization caveat — this is the whole point of delegating.** E-Sys performs the write under
+**its own** authorization. For a **secure-coding** ECU the write only goes through with E-Sys'
+proper BMW backend / entitled-operator login; without it, E-Sys itself will refuse — Bimmhacks does
+not and cannot paper over that. For a module that codes offline, E-Sys' local Code FDL just works.
+
+What `esys-batch` **does not** do, by design: it never enables E-Sys' **local NCD signing**
+(`USE_LOCAL_NCD`) and never reads BMW's PSdZData `security/sec_*` key material — that would be
+bypassing the protection secure coding enforces, which is out of scope. If a configured command
+turns on local signing (in the command or the environment), the wrapper refuses to run it.
+
 ## The contract
 
 The installer substitutes these placeholders into the command argv (or HTTP `fields`):
