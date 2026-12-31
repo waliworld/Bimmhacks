@@ -310,7 +310,6 @@ class OfflineNcdInspection(unittest.TestCase):
 
     def test_native_preflight_needs_the_original_cafd_and_complete_export(self):
         self.backup.update(ncd_protocol='confirmed', ncd_captured=True, taken='20261201T120000Z')
-        self.backup['cafd'].append({'version': '000000AC', 'trip': '012.034.056'})
         path = coding_backup.write(self.backup, os.path.dirname(self.path), log=quiet)[:-4] + '.json'
         ncd = coding_backup.ncd_files(path)[0]
         self.assertEqual(coding_backup.check_flash_backup(path, VIN), 'confirmed')
@@ -320,6 +319,15 @@ class OfflineNcdInspection(unittest.TestCase):
                 f.write('\n'.join(text.splitlines()[:-1]) if truncate else text)
             with self.assertRaisesRegex(coding_backup.CodingError, 'No intact'):
                 coding_backup.check_flash_backup(path, VIN)
+
+    def test_partial_multi_cafd_export_is_not_complete(self):
+        self.backup.update(ncd_protocol='confirmed', ncd_captured=True, taken='20261201T120000Z')
+        self.backup['cafd'].append({'version': '000000AC', 'trip': '012.034.056'})
+        path = coding_backup.write(self.backup, os.path.dirname(self.path), log=quiet)[:-4] + '.json'
+        with self.assertRaisesRegex(coding_backup.CodingError, 'every CAFD'):
+            coding_backup.check_flash_backup(path, VIN)
+        self.assertEqual(bi.saved_backup_status(path, VIN), 'Check NCD')
+        self.assertEqual(len(coding_backup.load_backup(path)['cafd']), 2)
 
     def test_duplicate_json_fields_and_equivalent_block_ids_are_rejected(self):
         with open(self.manifest, 'w', encoding='utf-8') as f:

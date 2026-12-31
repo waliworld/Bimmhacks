@@ -141,6 +141,7 @@ class Pocket(object):
 
     def __init__(self, pin=None, backups=None, store=None):
         self.lock = threading.Lock()
+        self.session_id = os.urandom(16).hex()  # identifies the log lifetime, never used for access
         self.lines = []
         self.dropped = 0            # lines trimmed from the front (cursors are absolute)
         self.busy = None
@@ -227,7 +228,7 @@ class Pocket(object):
         return {
             'version': bi.VERSION,
             'busy': busy, 'since': round(time.time() - started, 1) if started else None,
-            'last': last, 'chip': chip, 'log_total': total,
+            'last': last, 'chip': chip, 'log_total': total, 'session': self.session_id,
             'car': self.car(), 'arches': list(bi.ARCHES), 'sources': SOURCES,
             'box': {'host': socket.gethostname(), 'addresses': addrs,
                     'enet': [a for _, a in addrs if a.startswith('169.254.')],
@@ -268,6 +269,8 @@ class Pocket(object):
             with self.lock:
                 self.busy, self.started = None, None
                 self.last = {'action': action, 'ok': ok, 'message': message, 'at': time.time()}
+                if isinstance(message, bi.NeedsAttention):
+                    self.last['warning'] = True
         threading.Thread(target=work, name='pocket-' + action, daemon=True).start()
 
     def set_chip(self, text, kind='neutral'):
@@ -296,7 +299,13 @@ class Pocket(object):
 
         if action == 'backup-coding':
             def fn():
-                bi.do_backup_coding(log, vin=vin or None, ip=mgu_ip, gateway=gateway, arch=arch, out_dir=self.backups)
+                report = bi.do_backup_coding(log, vin=vin or None, ip=mgu_ip, gateway=gateway,
+                                             arch=arch, out_dir=self.backups)
+                status = bi.saved_backup_status(os.path.splitext(report)[0] + '.json', vin)
+                if status != 'full':
+                    msg = 'Snapshot saved (%s). No complete NCD backup was verified. Do not flash.' % status
+                    log(msg)
+                    return bi.NeedsAttention(msg)
             return self.start(action, fn)
 
         if action in ('verify-coding', 'restore-coding'):
@@ -318,7 +327,7 @@ class Pocket(object):
                 code = bi.do_restore_coding(log, bk, ip=mgu_ip, gateway=gateway, arch=arch,
                                             dry_run=dry, confirm=not dry)
                 if code == 3:
-                    raise bi.InstallerError('CAFD recovery could not be confirmed. See the activity log.')
+                    raise bi.InstallerError(bi.incomplete_restore_message(dry))
                 if dry:
                     return 'Dry run finished. See the activity log for the planned changes.'
             return self.start(action, fn)
@@ -515,6 +524,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/icon.svg':
                 with open(os.path.join(PAGE_DIR, 'icon.svg'), 'rb') as f:
                     return self.send_file(f.read(), 'image/svg+xml')
+            if path == '/apple-touch-icon.png':
+                with open(os.path.join(PAGE_DIR, 'apple-touch-icon.png'), 'rb') as f:
+                    return self.send_file(f.read(), 'image/png')
             if not path.startswith('/api/'):
                 return self.send_json({'error': 'Not found.'}, 404)
             if not self.pin_ok(query):
@@ -527,7 +539,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     since = 0
                 lines, nxt = self.pocket.log_since(since)
-                return self.send_json({'lines': lines, 'next': nxt})
+                return self.send_json({'lines': lines, 'next': nxt, 'session': self.pocket.session_id})
             if path == '/api/download':
                 if query.get('backup'):
                     name, data = self.pocket.snapshot_zip(query['backup'][0])

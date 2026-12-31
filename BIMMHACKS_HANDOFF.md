@@ -1,24 +1,34 @@
 # Bimmhacks — build & maintenance handoff
 
-**Scope:** the Bimmhacks **desktop app + Pocket box** (the pre-iOS product). The iPhone port is a
-separate repo (`waliworld/beemhacksios`) and is not covered here beyond this sentence.
+**Scope:** the Bimmhacks **desktop app + Pocket box** (the PC/box product). The iPhone work is not
+covered here: there is a **read-only** `ios/` Pocket app in this same repo (its own doc is
+`POCKET-HANDOFF.md`), and the **full standalone** iPhone port (root/flash/store on-device) lives in the
+separate repo `waliworld/beemhacksios`.
 
 **Repo:** `waliworld/Bimmhacks` · **dev branch:** `claude/friendly-mccarthy-mq2sgj` (branch here; push
-only here without explicit permission) · **current `VERSION`:** `1.31.0`
-(`installer/bimmhacks_installer.py:37`).
+only here without explicit permission) · **current `VERSION`:** `1.33.0`
+(`installer/bimmhacks_installer.py:38`).
 
 ---
 
 ## 1. What Bimmhacks is
 
 A toolkit that roots and customizes BMW **iDrive 7 & 8** head units (HU_MGU) over the car's **ENET**
-(Ethernet-over-OBD) link. It does four things for a client's car:
+(Ethernet-over-OBD) link. As of **v1.33.0** it brings these into one window:
 
-1. **Root access** — enable SSH on the head unit (flash a small payload over ENET/HSFZ).
-2. **Coding backup & restore** — read the car's coding (NCD) to a file, and write it back
-   (experimental), with a signed `27 02` security-access credential.
+1. **Root access** — enable SSH on the head unit (flash a small payload over ENET/HSFZ). A unit stuck on
+   the blue programming screen is recovered with **Fix blue screen** (the root tool's `exit-prog`, no
+   flash). A flash **wipes coding**, so flash-and-enable-SSH forces a coding backup first.
+2. **Coding backup & restore** — read the car's coding (NCD) to a real `.ncd` S-record, and write it
+   back (experimental, vehicle-authorized), with a signed `27 02` security-access credential. Verify and
+   Dry run are read-only.
 3. **On-car App Store** — install the MGU App Store so the owner can add apps/styles from the car.
 4. **Styles / sources** — add app repositories (RideTube, iDrive-apps maps, custom repos) to the Store.
+5. **OBD Reports** (v1.33.0) — an offline report viewer that compares TXT/JSON fault scans from the same
+   VIN and module (`CLIENT-GUIDE.md#obd-reports`). It holds no coding data.
+6. **DME Services** (v1.33.0) — informational BMW-service / programming-coverage guidance
+   (`docs/DME-SERVICES.md`). **No DME unlock or new native coding write is included** — a deliberate line
+   Bimmhacks does not cross.
 
 It ships to clients two ways, both built from this one repo:
 - **PC installer** (`Bimmhacks-MGU-Installer-<version>.zip`) — a cross-platform Tkinter GUI + CLI the
@@ -45,9 +55,13 @@ It ships to clients two ways, both built from this one repo:
 | `idrive7-apps/` | **Vendored upstream** — app build kit (`kit/tools/make_kit.py`). Store content, not shipped in the PC zip. |
 | `UPSTREAM.md` | **Read this before touching anything under `tools/` or `idrive7-apps/`.** Records every vendored commit, the local patches, and the exact re-sync recipe. |
 | `README.md` | User + maintainer guide. |
-| `CLIENT-GUIDE.md` | Client-facing instructions. |
+| `CLIENT-GUIDE.md` | Client-facing instructions (incl. `#obd-reports`). |
+| `docs/DME-SERVICES.md` | BMW-service / programming-coverage guidance behind the DME Services view. |
+| `ios/` | **Read-only** SwiftUI Pocket app (iPhone/iPad, v0.2.1) — reads VIN + faults, exports a JSON report for OBD Reports. Cannot root/flash/code. Its own doc is `POCKET-HANDOFF.md`. (The full standalone port is the separate `beemhacksios` repo.) |
+| `POCKET-HANDOFF.md` | Developer handoff for the read-only `ios/` Pocket app. |
 | `beta/` | Prior packaged beta(s), e.g. `v1.29.0`. |
-| `.github/workflows/client-package.yml` | CI: runs the test suite + builds the zips on every push. |
+| `.github/workflows/client-package.yml` | CI: desktop/box test suite + builds the zips on every push. |
+| `.github/workflows/` (Pocket iPhone) | CI for the read-only `ios/` app (builds the unsigned IPA). |
 
 ---
 
@@ -118,7 +132,7 @@ python3 installer/make_client_package.py --pocket   # Pocket box only
 # → dist/Bimmhacks-Pocket-<version>.zip
 ```
 
-Version lives in one place: `VERSION = '...'` at `installer/bimmhacks_installer.py:37`
+Version lives in one place: `VERSION = '...'` at `installer/bimmhacks_installer.py:38`
 (`make_client_package.py` reads it). Bump it for every client-facing change.
 
 ---
@@ -137,6 +151,10 @@ The suite drives a **fake car** (`installer/tests/fake_enet.py`) and a fake SSH 
   coding check (uses `updater_harness.js`, `unit_add_source.js`).
 - `test_one_click.py`, `test_restart.py`, `test_noninteractive.py`, `test_pocket.py`,
   `test_pid_capture.py` — one-click chain, restart-and-wait, no-prompt mode, Pocket server, PID capture.
+- `test_backup_compare.py`, `test_obd_reports.py`, `test_desktop_ui.py` (v1.32–1.33) — backup
+  comparison, the offline OBD report viewer, and desktop-UI behaviour.
+- `check_desktop_package.py`, `check_pocket_mobile.py`, `check_pocket_sync.py` — package/mobile smoke
+  checks (the packaged zip extracts and runs; Pocket mobile page + sync).
 - `installer/tests/desktop_shots.py` regenerates the README screenshots (Segoe UI, native dialogs).
 
 Run locally: `pip install cryptography` then `python installer/tests/test_<name>.py`. CI also runs the
@@ -175,7 +193,8 @@ bug fix:
 `ssh -b` "Invalid argument" bug — **low impact for us** because `do_store_install` passes `--host`, so
 the bind path is never taken. Include only as hardening, re-applying the two mgu-store local patches.
 
-Then bump `VERSION` (→ `1.32.0`), update `UPSTREAM.md` pins, re-run the suite, rebuild the zips.
+Then bump `VERSION` (from `1.33.0` → `1.34.0`), update `UPSTREAM.md` pins, re-run the suite, rebuild the
+zips.
 
 `idrive7-apps` has 705 upstream commits but none touch the installer or the `MGU_NO_DOCKER` patch — out
 of scope for a desktop fix.

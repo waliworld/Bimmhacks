@@ -7,6 +7,25 @@ on:
   workflow_dispatch:
 
 jobs:
+  desktop-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run offline desktop and recovery checks
+        run: |
+          python -c "import tkinter"
+          python installer/tests/test_obd_reports.py
+          python installer/tests/test_backup_compare.py
+          python installer/tests/test_one_click.py
+          python installer/make_client_package.py --pc
+          python installer/tests/check_desktop_package.py
+        shell: bash
   package:
     runs-on: ubuntu-latest
     steps:
@@ -52,6 +71,11 @@ jobs:
           python -m py_compile installer/bimmhacks_installer.py installer/make_client_package.py installer/coding_backup.py installer/pocket_server.py
       - name: Build the client zips (PC installer + Pocket box, separate releases)
         run: python installer/make_client_package.py
+      - name: Check the packaged desktop UI on Linux
+        run: |
+          python installer/tests/test_obd_reports.py
+          python installer/tests/test_backup_compare.py
+          xvfb-run -a python installer/tests/check_desktop_package.py
       - name: Check the zips have no BMW SDK, built apps, or client SSH keys
         run: |
           ! unzip -l dist/*.zip | grep -E 'oap-sdk/|\.mgu$|/enrollments/|/id_rsa( |$)'

@@ -1,1 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#ffffff"/><rect x="14" y="14" width="14" height="14" fill="#1c5fd6"/><text x="33" y="46" font-family="-apple-system,Segoe UI,Roboto,sans-serif" font-size="22" font-weight="700" fill="#1b1f27">B</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
+  <rect width="36" height="36" rx="10" fill="#124cc8"/>
+  <path d="M12 8h13l-2 5H10zm-3 8h16l-2 5H7zm-3 8h15l-2 5H4z" fill="#fff"/>
+  <path d="M26 16h5l-5 13h-5z" fill="#7cf1de"/>
+</svg>

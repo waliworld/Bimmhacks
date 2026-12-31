@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Remote Assistance · Bimmhacks</title>
+  <link rel="stylesheet" href="portal.css">
+  <link rel="stylesheet" href="windows.css">
+  <script src="windows.js" defer></script>
+  <script src="portal.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="#124cc8"/>
+        <path d="M12 8h13l-2 5H10zm-3 8h16l-2 5H7zm-3 8h15l-2 5H4z" fill="#fff"/>
+        <path d="M26 16h5l-5 13h-5z" fill="#7cf1de"/>
+      </svg>
+      <strong>Bimmhacks</strong><span class="product">Remote Assistance</span>
+      <button id="toggleSetup" class="secondary" type="button" hidden aria-controls="setup" aria-expanded="false">Windows setup</button>
+      <span class="lock" id="privacyBadge"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+        stroke-width="1.6" aria-hidden="true"><rect x="4" y="8" width="12" height="10" rx="2"/><path d="M6 8V6a4 4 0 0 1 8 0v2M10 12v3"/></svg>Private support</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <p class="eyebrow" id="role"></p>
+    <h1 id="heading">Remote assistance</h1>
+    <p id="intro"></p>
+    <noscript>Please enable JavaScript to use Bimmhacks Remote Assistance.</noscript>
+    <div class="columns">
+      <section id="setup" hidden aria-label="Windows session guide">
+        <nav class="steps" aria-label="Windows setup steps">
+          <button type="button">Apps</button>
+          <button type="button">Prepare</button>
+          <button type="button">Session</button>
+          <button type="button">Finish</button>
+        </nav>
+        <p id="offline" role="status" hidden>Your browser reports that you’re offline. Check the laptop’s internet connection.</p>
+        <div class="step">
+          <h2 tabindex="-1">Get the Windows apps</h2>
+          <p>Get both free apps from their publishers. If you already have them, skip ahead to Prepare.</p>
+          <a class="publisher" href="https://www.radmin-vpn.com/" rel="noopener noreferrer" target="_blank">
+            <span><strong>Radmin VPN</strong><small>Private network · Famatech</small></span>
+            <span>Visit site</span>
+          </a>
+          <a class="publisher" href="https://www.bimmerutility.com/remoteutility" rel="noopener noreferrer" target="_blank">
+            <span><strong>RemoteUtility</strong><small>Vehicle connection · BimmerUtility</small></span>
+            <span>Visit site</span>
+          </a>
+          <p class="tip">Extract the RemoteUtility ZIP before opening the app. Your technician runs BimmerUtility on their own laptop.</p>
+        </div>
+        <div class="step" hidden>
+          <h2 tabindex="-1">Prepare for the appointment</h2>
+          <p>Keep the car parked and the laptop awake throughout the appointment.</p>
+          <ul class="instructions">
+            <li>Check the car’s power supply with your technician.</li>
+            <li>Plug the laptop into power and check its internet connection.</li>
+            <li>Have your ENET cable and both Windows apps ready.</li>
+          </ul>
+          <p class="tip">Keep the original coding backup on your laptop. Bimmhacks doesn’t upload it here.</p>
+        </div>
+        <div class="step" hidden>
+          <h2 tabindex="-1">Check in with your technician</h2>
+          <p>Confirm the work you want and who will carry it out. Your technician can then guide you through the prompts in each app.</p>
+          <div class="handoff">
+            <strong>Before you approve access</strong>
+            <p>Joining a VPN can make other shared services visible to network members. RemoteUtility controls the vehicle connection. Decide whether to continue in each app.</p>
+          </div>
+          <p id="readyHelp"></p>
+          <button type="button" id="reportReady">Copy ready message</button>
+          <p id="readyFeedback" role="status"></p>
+        </div>
+        <div class="step" hidden>
+          <h2 tabindex="-1">End access in both apps</h2>
+          <p>Check that your technician has finished. Closing the portal won’t end a separate connection in either app.</p>
+          <div id="finishChecks">
+            <label><input type="checkbox" id="utilityClosed">I closed RemoteUtility.</label>
+            <label><input type="checkbox" id="vpnLeft">I left the session network in Radmin VPN.</label>
+          </div>
+          <p class="tip">These are your confirmations. Bimmhacks can’t check either connection.</p>
+        </div>
+        <div class="step" hidden>
+          <h2 tabindex="-1">Setup guide complete</h2>
+          <p>You confirmed that you closed RemoteUtility and left the VPN. Keep your original backup until you’ve checked your settings.</p>
+        </div>
+        <div class="buttons">
+          <button class="secondary" type="button" id="back">Back</button>
+          <button type="button" id="advance">Both apps are ready</button>
+        </div>
+      </section>
+      <aside id="localInfo" hidden>
+        <h2>On this laptop</h2>
+        <p>Use this guide on your Windows 10 or 11 laptop. You can return to it while the vendor apps are open.</p>
+        <div class="privacy">
+          <strong>Working with your technician</strong>
+          <p>This local guide runs in your browser. If you received a Bimmhacks portal link, open it to get your private session number.</p>
+        </div>
+        <div class="privacy">
+          <strong>When you’re finished</strong>
+          <p>Close RemoteUtility and leave the session network in Radmin VPN. Closing this page alone leaves those connections open.</p>
+        </div>
+      </aside>
+      <section id="portalCard" aria-labelledby="title">
+        <div class="line">
+          <span id="badge" role="status"></span>
+          <span id="clock" hidden></span>
+        </div>
+        <h2 id="title" tabindex="-1"></h2>
+        <p id="description"></p>
+        <div id="checkIn" role="status" hidden></div>
+        <form id="form">
+          <label for="number" id="prompt" hidden></label>
+          <input type="text" id="number" autocomplete="off" spellcheck="false" hidden>
+          <div id="ticket" hidden>
+            <output id="code" aria-label="Session number"></output>
+            <button id="copy" class="secondary" type="button">Copy</button>
+          </div>
+          <div class="buttons">
+            <button type="submit" id="primary" hidden></button>
+            <button type="button" id="cancel" class="secondary" hidden></button>
+          </div>
+        </form>
+        <p class="feedback" id="feedback" role="alert"></p>
+        <div id="shareLink" hidden>
+          <button type="button" class="secondary" id="clientLink">Copy client setup link</button>
+          <p id="linkStatus" role="status"></p>
+        </div>
+        <div id="notes" hidden>
+          <label for="advice">Send a suggested next step</label>
+          <select id="advice">
+            <option value="cable">Check the cable</option>
+            <option value="backup">Keep the original backup</option>
+            <option value="pause">Pause and contact support</option>
+            <option value="done">Finish the review</option>
+          </select>
+          <button type="button" id="send" class="secondary">Send suggestion</button>
+          <span id="sent" role="status"></span>
+        </div>
+        <div id="note" role="status" hidden></div>
+      </section>
+      <aside id="summary">
+        <h2 id="panelTitle"></h2>
+        <p id="hint"></p>
+        <div id="checks"></div>
+        <div class="privacy">
+          <strong>Portal permissions</strong>
+          <p>The portal shares approved answers and optional check-in messages. You control any separate access in Radmin VPN and RemoteUtility.</p>
+        </div>
+      </aside>
+    </div>
+    <footer id="portalFooter">One technician at a time <span>·</span> Customer approval required <span>·</span> Portal sessions end after 20 minutes</footer>
+  </main>
+</body>
+</html>

@@ -1,7 +1,29 @@
-# Bimmhacks: root access, coding backup & the on-car App Store (iDrive 7 & 8)
+# Bimmhacks for BMW iDrive 7 & 8
+
+**Desktop v1.33.0** combines the recovery checks, **OBD Reports** and **DME Services** in one window.
+This build fixes a startup freeze at some display scales. **View faults** opens the selected One-click backup.
+The [offline report viewer](CLIENT-GUIDE.md#obd-reports) compares TXT and JSON scans from the same VIN and module.
+Bimmhacks remains free. The [BMW service guide](docs/DME-SERVICES.md) explains official programming coverage and fees. No DME unlock or new native coding write is included.
+Look for the version beside the Bimmhacks logo. If you see the older interface, check which folder
+your shortcut opens. An earlier download stays at its original version.
+
+**Pocket for iPhone and iPad · 0.2.1, build 4**
+
+[Download unsigned IPA](https://raw.githubusercontent.com/waliworld/Bimmhacks/297cf51fd4b5bf3bb5d6a6c03d1ebf2d9c7b1868/downloads/ios/0.2.1/Bimmhacks-Pocket-0.2.1-unsigned.ipa) ·
+[Offline test kit](https://raw.githubusercontent.com/waliworld/Bimmhacks/297cf51fd4b5bf3bb5d6a6c03d1ebf2d9c7b1868/downloads/ios/0.2.1/Pocket-0.2.1-Test-Kit.zip) ·
+[Xcode project](https://raw.githubusercontent.com/waliworld/Bimmhacks/297cf51fd4b5bf3bb5d6a6c03d1ebf2d9c7b1868/downloads/ios/0.2.1/Pocket-iOS-0.2.1-Xcode.zip) ·
+[Developer handoff](POCKET-HANDOFF.md) · [Checksums](https://raw.githubusercontent.com/waliworld/Bimmhacks/297cf51fd4b5bf3bb5d6a6c03d1ebf2d9c7b1868/downloads/ios/0.2.1/SHA256SUMS)
+
+Sign the IPA locally before installing on iOS or iPadOS 16+. Open **Home → Try a sample comparison**
+without an adapter. The native app reads the MGU VIN and faults and reviews existing backups.
+It cannot install the Store, enable SSH, capture coding or restore it. See the [native guide](ios/README.md).
+
+The [Recovery 1.32.0 release](https://github.com/waliworld/Bimmhacks/releases/tag/recovery-v1.32.0)
+is an optional standalone checker. The desktop app already includes the checker and the redesign.
+Skip the old patch. **BimmerUtility** remains a separate product. You can compare its NCD exports here.
 
 A clean one-window tool for BMW **MGU head units (iDrive 7 & 8)** that a client runs on their own PC.
-It does three things — the three that work reliably on a real car — and bundles the tools for each.
+It brings vehicle setup, coding backups, App Store management and technician assistance into one window.
 **Flashing app and installer developed by Mr. Wali**; the root tool and Store are open source (see the
 Credits tab). Apps are **not** built on the PC: once the on-car Store is installed, every app installs
 from the car's own screen.
@@ -30,12 +52,14 @@ from the car's own screen.
   [idrive-apps](https://github.com/robertnisipeanu/idrive-apps) and
   [IterioDev's car-apps](https://github.com/IterioDev/car-apps), built-in Store sources.
 - **Credits** — the people behind every part.
+- **Remote Assistance → Windows setup** guides customers through preparation and disconnection
+  for appointments using Radmin VPN and RemoteUtility. It works locally or alongside the self-hosted
+  portal, where one enrolled technician can receive an approved checklist and readiness update.
+  See the [setup and testing guide](assistance/README.md).
 
-**No laptop? Bimmhacks Pocket** is the phone version, released as its **own** package: a small box (a
-Raspberry Pi) on the ENET cable runs the same engine and serves a lightweight page over its own Wi-Fi —
-root access, the coding backup/restore and the App Store from an iPhone or Android, with the same safety
-gates. Build and use: [docs/POCKET.md](docs/POCKET.md) (`installer/pocket_server.py`,
-`installer/pocket/setup-box.sh`).
+**Pocket box for Safari and Android** runs the desktop engine on a Raspberry Pi connected
+to ENET. Its browser interface and downloads are separate from the native iPhone app.
+See the [Pocket box guide](docs/POCKET.md).
 
 ![Installer window](installer/screenshot.png)
 
@@ -50,24 +74,39 @@ gates. Build and use: [docs/POCKET.md](docs/POCKET.md) (`installer/pocket_server
 <td width="50%"><img src="installer/screenshots/03-app-store.png" alt="App Store"><br><sub><b>App Store.</b> Install the on-car Store and restart the head unit; Diagnose coding / Install anyway; add RideTube or your own repo as a source.</sub></td>
 <td width="50%"><img src="installer/screenshots/04-credits.png" alt="Credits"><br><sub><b>Credits.</b> The people and projects behind every part.</sub></td>
 </tr>
+<tr>
+<td width="50%"><img src="installer/screenshots/06-compare-files.png" alt="Compare files"><br><sub><b>Compare files.</b> Check a pair of NCD exports from the same module or compare two other files byte for byte. Both files stay on your computer.</sub></td>
+<td width="50%"><img src="installer/screenshots/05-remote-assistance.png" alt="Get help from your technician"><br><sub><b>Remote Assistance.</b> Open the Windows guide or share a checklist with your technician. The portal keeps your VIN, files and activity log private.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="installer/screenshots/07-obd-reports.png" alt="Example JSON report comparison"><br><sub><b>OBD Reports.</b> Compare saved fault codes for the same vehicle and module offline.</sub></td>
+<td width="50%"><img src="installer/screenshots/08-dme-services.png" alt="BMW factory service information"><br><sub><b>DME Services.</b> Check factory service options by region and vehicle series.</sub></td>
+</tr>
 </table>
 
-The installer has four tabs. **One-click** does the whole job from one screen; the other tabs are the same steps one at a time:
+The desktop installer has eight tabs. On smaller screens, the cards stack and the navigation stays visible while you scroll.
 
 - **One-click.** **Identify car** (read-only) fills the VIN and the head unit from one status read. Tick what
-  to do and **Run all**: it backs up the coding (a real `.ncd`), flashes + enables SSH, **writes the coding
-  back** and installs the App Store — in that order, through the same guarded actions as the single buttons
+  to do and choose **Run all**. The installer requires a new checked backup before a flash, coding restore
+  or App Store installation. It uses the same checks as the individual actions
   (backup gate, head-unit mismatch refusal, CAFD+VIN match on restore). It stops at the first problem and
   lists what is done and what is left. A flash requires a new, intact `.ncd` for the selected VIN. Automatic
   coding restore needs an authorized signer or compatible coding tool. **The bundled signer is for
-  simulation only.** When Flash and Restore are both selected, One-click keeps the backup and stops before
-  flashing if it cannot find a compatible restore configuration. It marks native restore complete only after
+  simulation only.** If automatic restore is unavailable or a required Store program is missing,
+  the desktop app offers **Back up only?** before starting. A backup-only run skips all vehicle changes.
+  With Flash off and Restore on, select the original backup in the list. The new backup preserves the
+  current state separately. One-click refuses incomplete NCD sets, mismatched VINs or CAFD versions and
+  changes to the original during recovery. The CLI requires `--backup <original.json> --confirm-restore`
+  for this recovery path. Without an original it leaves restore pending.
+  To check a manual recovery, select the original backup and choose **Verify**. One-click marks native restore complete only after
   checking the coding and CAFD versions after restart. Manual verification remains pending when the Store
   step is omitted or an external tool handles restore. The CLI returns 3 when manual steps remain. The
-  **Backups** list on the right holds every backup for every car, with Verify / Dry run / Restore / Open folder.
+  **Backup & restore** panel lists backups for all cars. **Compare files…** opens the comparison tab.
   For manual recovery, upstream recommends E-Sys or ISTA. A saved `.ncd` can restore the original coding
   values once the matching CAFD is present. Command line:
   `full-setup --yes-flash [--arch …] [--no-flash] [--no-restore] [--no-store]` and `list-backups`.
+- **Compare files** works offline without a car. Select exports from the same vehicle and module.
+  **Clear files** resets both selections. You can also run the checker alone with `python installer/backup_compare.py`.
 - **Root access.** Detect the VIN by broadcast, **back up the coding** over ENET, then **Flash + enable
   SSH** — which forces a backup first (take one now, or confirm a warning that you have one from another
   tool). **Fix blue screen** recovers a unit stuck in programming mode. The card on the right is the
@@ -75,10 +114,14 @@ The installer has four tabs. **One-click** does the whole job from one screen; t
 - **App Store.** Install the on-car MGU **App Store** (its renderer and internet uplink, each explained),
   and the installer restarts the head unit for you so the Store comes up. Add **RideTube** (and your own
   repo) to it in one click — from there every app installs on the car, from the Store.
-- **Credits.**
+- **OBD Reports** compares two saved scans. Select **View faults** on a One-click backup to review
+  recorded head-unit faults. The app distinguishes missing data from a scan with zero faults.
+- **DME Services** shows BMW service information by region and vehicle series.
+- **Credits** lists contributors and licenses.
+- **Remote Assistance** opens the Windows setup guide and portal links. Choose **Get help from a technician**
+  on One-click to jump to this tab. See the [client guide](CLIENT-GUIDE.md#remote-assistance) for sharing and disconnecting.
 
-The hero shot was taken on Linux against the test suite's fake car (no real car), so Windows shows the
-same window in Segoe UI with its native dialogs. Regenerate it with `installer/tests/desktop_shots.py`
+The screenshots use simulated data on Linux. Windows uses Segoe UI and native dialogs. Regenerate the desktop screenshots with `installer/tests/desktop_shots.py`
 (needs `python3-tk`, Xvfb and ImageMagick).
 
 ## Backing up the coding
@@ -117,6 +160,7 @@ establish that the vehicle will accept a write. See `installer/signer/README.md`
 | `installer/bimmhacks_installer.py` | the installer (window + command line), Python standard library + `cryptography` for root access |
 | `installer/coding_backup.py` | the coding engine: snapshot + NCD backup / verify / restore over ENET |
 | `installer/windows/bootstrap.ps1` | the Windows prerequisite / elevation check behind the `.cmd` |
+| `ios/`, `downloads/ios/` | Native iPhone and iPad source, tests and versioned downloads |
 | `installer/make_client_package.py` | builds the two client zips (PC installer + Pocket box) |
 | `installer/pocket_server.py`, `installer/pocket/` | Bimmhacks Pocket: the box server + phone page (shipped in the Pocket zip) |
 | `tools/idrive7-8-ssh-root/` | the root-access tool (public domain) |
@@ -138,8 +182,9 @@ python3 installer/make_client_package.py --pocket  # only the Pocket box
 # -> dist/Bimmhacks-Pocket-<version>.zip          the Raspberry Pi box (server + phone page + engine)
 ```
 
-GitHub Actions builds both zips on every push (*Actions → Client installer package → artifacts*), and
-checks that neither carries a BMW SDK or client SSH key and that the PC zip has no Pocket code. Send the
+Only successful *Actions → Client installer package* builds provide current ZIP artifacts.
+Check the version in the file name against the version in the desktop header. The workflow checks
+that neither ZIP carries a BMW SDK or client SSH key and that the PC ZIP has no Pocket code. Send the
 PC zip with [CLIENT-GUIDE.md](CLIENT-GUIDE.md); the client unzips it and double-clicks
 `Install Bimmhacks Apps.cmd`. The Pocket zip goes onto the box — see [docs/POCKET.md](docs/POCKET.md).
 

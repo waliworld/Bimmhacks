@@ -24,6 +24,7 @@ import time
 import unittest
 import zipfile
 from io import BytesIO
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -34,7 +35,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, 'installer'))
 sys.path.insert(0, SSHROOT)
 
-from fake_enet import FakeCar            # noqa: E402
+from fake_enet import DEFAULT_SVK, FakeCar            # noqa: E402
 from test_root_enable import FakeSsh, port_bindable   # noqa: E402
 import bimmhacks_installer as bi          # noqa: E402
 import pocket_server                      # noqa: E402
@@ -109,6 +110,23 @@ class Box(object):
 
 @unittest.skipUnless(HAVE_CRYPTO, "needs the 'cryptography' package")
 class PageAndFields(unittest.TestCase):
+    def test_iphone_home_screen_assets_are_public(self):
+        with Box(pin='2468') as box:
+            status, html = box.call('/', pin='', raw=True)
+            self.assertEqual(status, 200)
+            self.assertIn(b'rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png"', html)
+            status, manifest = box.call('/manifest.webmanifest', pin='')
+            self.assertEqual(status, 200)
+            self.assertIn({'src': '/apple-touch-icon.png', 'sizes': '180x180', 'type': 'image/png'},
+                          manifest['icons'])
+            with urlopen('http://127.0.0.1:%d/apple-touch-icon.png' % box.port, timeout=5) as response:
+                self.assertEqual(response.headers.get_content_type(), 'image/png')
+                data = response.read()
+            self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
+            self.assertEqual(int.from_bytes(data[16:20], 'big'), 180)
+            self.assertEqual(int.from_bytes(data[20:24], 'big'), 180)
+            self.assertEqual(box.call('/api/state', pin='')[0], 401)
+
     def test_page_and_state(self):
         with Box() as box:
             st, html = box.call('/', raw=True)
@@ -125,6 +143,18 @@ class PageAndFields(unittest.TestCase):
             for p in ('/manifest.webmanifest', '/icon.svg'):
                 self.assertEqual(box.call(p, raw=True)[0], 200, p)
             self.assertEqual(box.call('/nope', raw=True)[0], 404)
+
+    def test_activity_session_identifies_a_box_restart(self):
+        sessions = []
+        for _ in range(2):
+            with Box() as box:
+                box.srv.pocket.log('first')
+                session = box.call('/api/state')[1]['session']
+                activity = box.call('/api/log?since=0')[1]
+                self.assertEqual(activity['session'], session)
+                self.assertEqual(activity['lines'], ['first'])
+                sessions.append(session)
+        self.assertNotEqual(*sessions)
 
     def test_car_fields_are_validated_and_saved(self):
         with Box() as box:
@@ -360,13 +390,36 @@ class ReadOnlyActions(unittest.TestCase):
             self.assertEqual(rest['lines'], [])
             self.assertEqual(rest['next'], first['next'])
 
+    def test_snapshot_without_ncd_is_a_warning(self):
+        with Box() as box, patch.object(bi, 'do_backup_coding') as backup:
+            path = os.path.join(box.dir, 'coding-backup-test')
+            with open(path + '.json', 'w') as f:
+                json.dump({'vin': VIN, 'schema': 3, 'coding': None, 'ncd_captured': False}, f)
+            backup.return_value = path + '.txt'
+            self.assertEqual(box.run('backup-coding')[0], 202)
+            last = box.wait()['last']
+            self.assertTrue(last['warning'])
+            self.assertIn('Do not flash', last['message'])
+
+    def test_partial_multi_cafd_snapshot_warns_and_keeps_files(self):
+        with Box() as box, FakeCar(vin=VIN):
+            box.call('/api/car', {'vin': VIN, 'gateway': '127.0.0.1', 'ip': '127.0.0.1'})
+            self.assertEqual(box.run('backup-coding')[0], 202)
+            result = box.wait()
+            self.assertTrue(result['last']['warning'])
+            self.assertIn('Do not flash', result['last']['message'])
+            self.assertEqual(len(result['snapshots']), 2)
+
     def test_coding_snapshot_is_written_and_downloadable(self):
-        with Box(pin='1234') as box, FakeCar(vin=VIN) as car:
+        # This simulated unit has one CAFD and a complete single-file export.
+        single = [r for r in DEFAULT_SVK if r[1] != 0xAC]
+        with Box(pin='1234') as box, FakeCar(vin=VIN, svk=single) as car:
             box.call('/api/car', {'vin': VIN, 'gateway': '127.0.0.1', 'ip': '127.0.0.1'})
             st, r = box.run('backup-coding')
             self.assertEqual(st, 202, r)
             s = box.wait()
             self.assertTrue(s['last']['ok'], s['last'])
+            self.assertFalse(s['last'].get('warning'))
             # reading coding enters the extended session (10 03, which writes nothing) then reads with 0x22;
             # faults come from 0x19. Nothing that writes or reprograms.
             self.assertTrue(car.services() <= {0x22, 0x19, 0x10}, sorted(hex(s) for s in car.services()))

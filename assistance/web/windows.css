@@ -1,0 +1,46 @@
+#toggleSetup { margin-left:auto; padding:8px 13px; font-size:14px }
+.guided main { padding-top:clamp(24px,4vh,50px) }
+.guided .columns { grid-template-columns: minmax(0,1.35fr) minmax(340px,1fr); margin-top:24px }
+#setup { grid-row:1 / span 2 }
+#setup h2 { margin-bottom:10px; outline:none }
+.steps { display:flex; gap:6px; margin-bottom:18px }
+.steps button { background:none; text-align:left; font-size:14px; color:var(--muted); flex:1; padding:4px 0; border:none; border-radius:0; border-top:4px solid var(--line) }
+.steps button:hover { color:var(--blue); background:#f3f7ff }
+.steps [aria-current] { border-color:var(--blue); color:var(--blue) }
+#offline { margin-bottom:12px; color:#894707; font-size:14px }
+.publisher { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:16px; margin-top:15px; text-decoration:none; border:1px solid var(--line); border-radius:11px; color:inherit }
+.publisher:hover { background:#f5f9ff; border-color:#88abed }
+.publisher small { display:block; color:var(--muted); font-size:13px }
+.publisher > span + span { color:var(--blue); font-weight:650; font-size:14px }
+.publisher > span + span::after { content:""; display:inline-block; width:6px; height:6px; border:solid currentColor; border-width:2px 2px 0 0; transform:rotate(45deg); margin:0 4px 1px 7px }
+.tip,#readyFeedback { font-size:14px; margin-top:14px }
+.handoff { margin:18px 0; padding:16px; background:#edf4ff; border-radius:10px; font-size:15px }
+.instructions { padding-left:20px; margin:20px 0 }
+.instructions li { padding:5px 0 5px 6px }
+.instructions li::marker { color:var(--blue) }
+#readyFeedback { color:#046555; user-select:all }
+#reportReady { margin-top:14px }
+#advance:disabled { cursor:default }
+#finishChecks { margin:20px 0 }
+#finishChecks label { display:flex; gap:10px; align-items:center; margin:8px 0; border:1px solid var(--line); border-radius:10px; padding:13px; cursor:pointer }
+#finishChecks input { accent-color:var(--blue); width:18px; height:18px; min-height:auto; flex-shrink:0; margin:0 }
+#localInfo > p { font-size:15px }
+#localInfo .privacy { font-size:15px }
+#checkIn { padding:12px; background:#e4f8f2; color:#065c4d; margin-top:16px; border-radius:9px }
+#shareLink { margin-top:14px }
+#linkStatus { font-size:14px; overflow-wrap:anywhere }
+#linkStatus:not(:empty) { margin-top:8px }
+.guided #portalCard, .guided #summary { padding:24px }
+.guided #ticket { flex-wrap:wrap }
+.guided #code { font-size:clamp(18px,2vw,24px) }
+@media (max-width:870px) {
+  .guided .columns { grid-template-columns:1fr }
+  #setup { grid-row:auto }
+  #toggleSetup { font-size:12px; padding:6px 9px }
+  header .wrap { gap:7px }
+}
+@media (max-width:390px) {
+  header .wrap { flex-wrap:wrap; padding:8px 0 }
+  #setup, .guided #portalCard, .guided #summary { padding:17px }
+  .steps button { font-size:12px }
+}

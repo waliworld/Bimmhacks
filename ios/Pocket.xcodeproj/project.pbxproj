@@ -1,0 +1,111 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		000000000000000000000051 /* ReviewFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewFiles.swift; sourceTree = "<group>"; };
+		00000000000000000000005B /* ReviewFiles.swift */ = {isa = PBXBuildFile; fileRef = 000000000000000000000051; };
+		000000000000000000000050 /* ReportImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportImport.swift; sourceTree = "<group>"; };
+		00000000000000000000005A /* ReportImport.swift */ = {isa = PBXBuildFile; fileRef = 000000000000000000000050; };
+		00000000000000000000000A /* HeadUnit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadUnit.swift; sourceTree = "<group>"; };
+		000000000000000000000014 /* HeadUnit.swift */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000A; };
+		00000000000000000000000B /* Report.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Report.swift; sourceTree = "<group>"; };
+		000000000000000000000015 /* Report.swift */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000B; };
+		00000000000000000000000C /* WiFiLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiLink.swift; sourceTree = "<group>"; };
+		000000000000000000000016 /* WiFiLink.swift */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000C; };
+		00000000000000000000000D /* Adapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Adapter.swift; sourceTree = "<group>"; };
+		000000000000000000000017 /* Adapter.swift */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000D; };
+		00000000000000000000000E /* PocketApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketApp.swift; sourceTree = "<group>"; };
+		000000000000000000000018 /* PocketApp.swift */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000E; };
+		00000000000000000000000F /* PocketModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketModel.swift; sourceTree = "<group>"; };
+		000000000000000000000019 /* PocketModel.swift */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000F; };
+		000000000000000000000010 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		00000000000000000000001A /* PrivacyInfo.xcprivacy */ = {isa = PBXBuildFile; fileRef = 000000000000000000000010; };
+		000000000000000000000011 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		00000000000000000000001B /* Assets.xcassets */ = {isa = PBXBuildFile; fileRef = 000000000000000000000011; };
+		000000000000000000000012 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		000000000000000000000009 /* Pocket.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Pocket.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000003 /* Root */ = {isa = PBXGroup; children = ( 000000000000000000000004, 000000000000000000000005, 000000000000000000000061, 000000000000000000000006 ); sourceTree = "<group>"; };
+		000000000000000000000004 /* Core */ = {isa = PBXGroup; path = Core; children = ( 000000000000000000000051, 000000000000000000000050, 00000000000000000000000A, 00000000000000000000000B, 00000000000000000000000C ); sourceTree = "<group>"; };
+		000000000000000000000005 /* Pocket */ = {isa = PBXGroup; path = Pocket; children = ( 00000000000000000000000D, 00000000000000000000000E, 00000000000000000000000F, 000000000000000000000010, 000000000000000000000011, 000000000000000000000012 ); sourceTree = "<group>"; };
+		000000000000000000000006 /* Products */ = {isa = PBXGroup; name = Products; children = ( 000000000000000000000009, 000000000000000000000062 ); sourceTree = "<group>"; };
+		00000000000000000000001E /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( 00000000000000000000005B, 00000000000000000000005A, 000000000000000000000014, 000000000000000000000015, 000000000000000000000016, 000000000000000000000017, 000000000000000000000018, 000000000000000000000019 ); runOnlyForDeploymentPostprocessing = 0; };
+		00000000000000000000001F /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ( 00000000000000000000001A, 00000000000000000000001B ); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000020 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (  ); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000028 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+			CLANG_ENABLE_MODULES = YES;
+			IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+			SDKROOT = iphoneos;
+			SWIFT_VERSION = 5.0;
+			SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			DEBUG_INFORMATION_FORMAT = dwarf;
+			SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+		}; name = Debug; };
+		00000000000000000000002A /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+			CODE_SIGN_STYLE = Automatic;
+			CURRENT_PROJECT_VERSION = 4;
+			MARKETING_VERSION = 0.2.1;
+			INFOPLIST_FILE = Pocket/Info.plist;
+			PRODUCT_BUNDLE_IDENTIFIER = com.waliworld.BimmhacksPocket;
+			PRODUCT_NAME = Pocket;
+			SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			SUPPORTS_MACCATALYST = NO;
+			TARGETED_DEVICE_FAMILY = "1,2";
+			LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+		}; name = Debug; };
+		000000000000000000000029 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {
+			CLANG_ENABLE_MODULES = YES;
+			IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+			SDKROOT = iphoneos;
+			SWIFT_VERSION = 5.0;
+			SWIFT_OPTIMIZATION_LEVEL = "-O";
+			DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+		}; name = Release; };
+		00000000000000000000002B /* Release */ = {isa = XCBuildConfiguration; buildSettings = {
+			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+			CODE_SIGN_STYLE = Automatic;
+			CURRENT_PROJECT_VERSION = 4;
+			MARKETING_VERSION = 0.2.1;
+			INFOPLIST_FILE = Pocket/Info.plist;
+			PRODUCT_BUNDLE_IDENTIFIER = com.waliworld.BimmhacksPocket;
+			PRODUCT_NAME = Pocket;
+			SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+			SUPPORTS_MACCATALYST = NO;
+			TARGETED_DEVICE_FAMILY = "1,2";
+			LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+		}; name = Release; };
+		00000000000000000000002C /* Configurations */ = {isa = XCConfigurationList; buildConfigurations = ( 000000000000000000000028, 000000000000000000000029 ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		00000000000000000000002D /* Configurations */ = {isa = XCConfigurationList; buildConfigurations = ( 00000000000000000000002A, 00000000000000000000002B ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		000000000000000000000002 /* Pocket */ = {isa = PBXNativeTarget; buildConfigurationList = 00000000000000000000002D; buildPhases = ( 00000000000000000000001E, 000000000000000000000020, 00000000000000000000001F ); buildRules = (); dependencies = (); name = Pocket; productName = Pocket; productReference = 000000000000000000000009; productType = "com.apple.product-type.application"; };
+		000000000000000000000060 /* PocketUITests */ = {isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000068; buildPhases = ( 000000000000000000000065, 00000000000000000000006B ); buildRules = (); dependencies = ( 000000000000000000000066 ); name = PocketUITests; productName = PocketUITests; productReference = 000000000000000000000062; productType = "com.apple.product-type.bundle.ui-testing"; };
+		000000000000000000000061 /* UITests */ = {isa = PBXGroup; path = UITests; children = ( 000000000000000000000063 ); sourceTree = "<group>"; };
+		000000000000000000000062 /* PocketUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PocketUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000063 /* NavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationTests.swift; sourceTree = "<group>"; };
+		000000000000000000000064 /* NavigationTests.swift */ = {isa = PBXBuildFile; fileRef = 000000000000000000000063; };
+		000000000000000000000065 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( 000000000000000000000064 ); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000066 /* Pocket */ = {isa = PBXTargetDependency; target = 000000000000000000000002; targetProxy = 000000000000000000000067; };
+		000000000000000000000067 /* Pocket */ = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 000000000000000000000002; remoteInfo = Pocket; };
+		000000000000000000000068 /* Configurations */ = {isa = XCConfigurationList; buildConfigurations = ( 000000000000000000000069, 00000000000000000000006A ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		00000000000000000000006B /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000069 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+			CODE_SIGN_STYLE = Automatic;
+			GENERATE_INFOPLIST_FILE = YES;
+			PRODUCT_BUNDLE_IDENTIFIER = com.waliworld.BimmhacksPocket.UITests;
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			TARGETED_DEVICE_FAMILY = "1,2";
+			TEST_TARGET_NAME = Pocket;
+		}; name = Debug; };
+		00000000000000000000006A /* Release */ = {isa = XCBuildConfiguration; buildSettings = {
+			CODE_SIGN_STYLE = Automatic;
+			GENERATE_INFOPLIST_FILE = YES;
+			PRODUCT_BUNDLE_IDENTIFIER = com.waliworld.BimmhacksPocket.UITests;
+			PRODUCT_NAME = "$(TARGET_NAME)";
+			TARGETED_DEVICE_FAMILY = "1,2";
+			TEST_TARGET_NAME = Pocket;
+		}; name = Release; };
+		000000000000000000000001 /* Project */ = {isa = PBXProject; attributes = { LastUpgradeCheck = 1600; }; buildConfigurationList = 00000000000000000000002C; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = 000000000000000000000003; productRefGroup = 000000000000000000000006; projectDirPath = ""; projectRoot = ""; targets = ( 000000000000000000000002, 000000000000000000000060 ); };
+	};
+	rootObject = 000000000000000000000001;
+}

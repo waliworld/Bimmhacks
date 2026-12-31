@@ -1,5 +1,7 @@
 # Bimmhacks MGU: Client Guide (iDrive 7 & 8)
 
+Look for **v1.33.0** beside the Bimmhacks logo. The bundled simulation cannot authorize vehicle writes. Use a qualified workshop for recovery if the car cannot be verified.
+
 Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
 
 1. **Root access** over an ENET cable (one flash per car), with a **coding backup** taken first.
@@ -9,15 +11,79 @@ Three things, in order, on BMWs with the **MGU head unit (iDrive 7 & 8)**:
 3. An **on-car App Store** — once it is installed, you browse, install and update every app from the
    car's own screen (RideTube, cluster/HUD maps, IterioDev's car-apps, and your own repo).
 
-Apps are **not** built on the PC any more: they come from the on-car Store. The installer window has
-tabs — **One-click → Root access → App Store → Credits.** **One-click**
-does the whole job from one screen (see below); the other tabs are the same steps one button at a time.
-The **Car** panel at the
-top (VIN, head unit, root SSH key, IP address) is shared, and the **Activity** log at the bottom shows
-what every button did.
+The desktop installer has eight tabs. **One-click**, **Root access** and **App Store** share the
+**Vehicle details** panel. Check the VIN and head unit before each job. Changing the VIN clears the
+backup confirmation and any files selected for comparison. Scroll down to see the **Activity log**. **Credits** lists the contributors.
+**Compare files**, **Remote Assistance**, **DME Services** and **OBD Reports** hide the connection panel and log.
+
+## DME Services
+
+Choose the country group and vehicle series to see the relevant BMW service information. BMW TIS and AOS charge for programming access. Bimmhacks stays free. This page cannot check or change the DME lock state. See [licensing, coverage and published fees](docs/DME-SERVICES.md).
+
+## OBD Reports
+
+To review a head-unit backup, select it in **One-click → Backup & restore** and choose **View faults**.
+The app opens its saved MGU fault list without contacting the vehicle. The backup remains unchanged.
+
+To review diagnostic scans, open **OBD Reports → Open first report…** and choose a TXT or JSON file.
+Choose **Open second report…** to compare a different file. Both reports must identify the same VIN
+and module and contain explicit fault lists. The app checks any VIN you entered in **Vehicle details**
+and hides the full VIN on the reports page. Files stay on your computer.
+
+- **New** means the code appears only in the second scan.
+- **In both** means both scans list that code.
+- **Only in first** means the later scan omits that code. This alone cannot confirm a repair.
+
+An empty list means the scan reported no codes. If fault data is missing, the count is unknown.
+You can review partial vehicle details individually. Select **Clear reports** when finished.
+Changing the VIN also clears both reports.
+
+### Supported report formats
+
+Use UTF-8 files up to 4 MiB with one module and up to 5,000 code entries. The following two
+examples can be saved separately and compared. They use simulated vehicle data.
+
+```text
+VIN: WBA12345678901234
+Module: DME
+Engine: B58
+Chassis: G20
+DTCs: P0301, P0171
+```
+
+```json
+{
+  "vehicle": {"vin": "WBA12345678901234", "module": "DME", "engine": "B58", "chassis": "G20"},
+  "dtcs": [{"code": "P0301"}, "P0302"]
+}
+```
+
+TXT files also accept repeated `DTC` lines or `DTCs: none`. JSON vehicle fields can appear at
+the top level or in `vehicle`. Use one top-level fault list named `dtcs`, `fault_codes` or `faults`.
+Optional fields include generation and PRG. Bimmhacks head-unit manifests identify their module as MGU.
+A DME scan and an MGU backup cannot be compared even if they share a VIN.
 
 > Flashing app and installer developed by **Mr. Wali**. Root tool and Store are open source — see the
 > **Credits** tab.
+
+## Remote Assistance
+
+Choose **Get help from a technician** on One-click or open **Remote Assistance** directly.
+Select **Windows setup** for the guide. Enter the
+portal address first if you have one. Leaving it blank opens the guide on your laptop. You can also
+open `assistance/web/index.html` directly from the extracted PC package.
+
+1. **Apps** links to the publishers of Radmin VPN and RemoteUtility. If you have both, choose **Prepare**.
+2. **Prepare** covers the laptop, internet connection and vehicle power. Keep your original backup.
+3. **Session** lets you check in. On the portal, choose your checklist answers and select **Create number**.
+   Share the nine digits privately with your technician. The number expires in five minutes.
+   **Deny** closes the request. **Accept and share** sends the three answers. Then select
+   **Tell technician I’m ready** to send an update. The local guide offers a message you can copy instead.
+4. **Finish** helps you close RemoteUtility and leave the session network in Radmin VPN after the work ends.
+   Confirm both steps yourself. You can end the portal session at any time.
+
+The portal controls checklist sharing. Radmin VPN and RemoteUtility manage their own access separately.
+Closing Bimmhacks or letting the portal time out leaves those apps running.
 
 ## Before you start
 
@@ -40,7 +106,30 @@ what every button did.
 
 ## One-click (everything in one place)
 
-The first tab does the whole job and keeps every backup in one list.
+**Recovering from a previous run?** Keep an independent copy of the original JSON, TXT report and matching NCD folder together. The JSON records the CAFD identifiers and versions. It does not contain BMW’s CAFD definition files. Keep any original files from your service tool separately.
+
+1. Check the VIN. Clear **Flash and enable SSH** and select **Restore saved coding**.
+2. Select the complete **pre-change** backup under **Backup & restore**. Confirm the filename in **Run all**. An authorized tool or signer is required. The desktop offers backup only if automatic restore is unavailable.
+3. One-click saves a separate backup of the current coding. An incomplete current capture, missing CAFD, different version or wrong VIN blocks changes. Keep both sets of files and contact an authorized workshop if recovery is blocked. A new snapshot cannot recreate lost custom coding.
+4. **NCD checked** confirms only the local backup. After a restart, verify the original coding and CAFD versions. The Store stays on hold if a restore is pending. With an external tool, check the vehicle in that tool after restart. Its success message alone never completes One-click recovery.
+
+**Already restored the car manually?** After the head unit restarts, select the original
+Bimmhacks backup from before the change and choose **Verify**. This read-only check compares
+the VIN, coding values and CAFD versions. **Run all** starts a new backup of the current car.
+A new backup cannot tell you whether the original settings came back.
+
+**Used BimmerUtility?** Open **Compare files** directly or choose **One-click → Backup & restore → Compare files…**.
+Both open the same offline checker. BimmerUtility still handles its own vehicle operations.
+If your backup covers multiple modules, pick the same module in both exports. Extract any ZIP archives first.
+Select the original NCD and a fresh export from after the restart. The comparison checks the CAFD identifier,
+version, coding values, record checksums and declared record counts. A missing record count leaves the result
+incomplete. NCD files carry no VIN, so confirm both exports came from the same car. Comparing other file types
+only checks whether the bytes match. The comparison never connects to the vehicle or changes either file.
+
+If automatic restore is unavailable or the selected Store step is missing a prerequisite,
+the desktop app offers **Back up only?**. Cancel to leave the car and backup folder alone.
+Accept to save a new backup and check the exported NCD. The app skips the flash, restore and
+Store steps for that run. A snapshot warning means it could not verify a complete NCD.
 
 1. **Wired ENET cable, ignition on, battery charger on.**
 2. **Identify car (read-only).** One read fills the **VIN** and the **Head unit** box. iDrive 8 is set to
@@ -51,12 +140,13 @@ The first tab does the whole job and keeps every backup in one list.
 4. **Run all**, read the summary dialog, confirm. It runs in order and **stops at the first problem**. After a
    successful restore and verification, the summary looks like this.
    ```
-   DONE    Back up coding - coding data captured
+   DONE    Back up coding - NCD checked (coding-backup-….json)
    DONE    Flash + enable SSH - root SSH on at 169.254.26.51
    DONE    Restore coding - coding-backup-….json (verified after restart)
    DONE    Install App Store - open Apps > Store on the car
    ```
-   One-click checks that the new backup has an intact `.ncd` for the selected VIN before allowing the flash.
+   One-click checks the VIN, CAFD versions, NCD record counts and saved coding data before vehicle changes.
+   If a single native export covers only one of several recorded CAFDs, the files remain available for review and changes stop.
    If only version information or JSON coding bytes were saved, the summary stops at **Back up coding**.
    With both Flash and Restore selected, One-click also checks for a compatible restore configuration.
    It rejects the bundled examples and missing executables. This check runs offline. It cannot prove that
@@ -70,8 +160,18 @@ The first tab does the whole job and keeps every backup in one list.
    manual steps remain. A failed or blocked run exits with code 1.
 
 **Backups (right-hand card).** Every coding backup this tool has taken, for every car, newest first.
-**Data** shows `full` for a native `.ncd` export, `external` for a capture from an external tool,
-`JSON only` when the coding bytes could not be exported, and `info` for software versions alone. Pick one →
+Choose **Refresh** after moving or changing files. The **Data** column describes what is on disk.
+
+| Data | What it means |
+| --- | --- |
+| full | The local NCD matches the saved coding bytes and CAFD. Vehicle authorization is still required. |
+| external | An external export covers the recorded CAFDs. Confirm its contents with the original tool. New external captures also store a checksum to detect changes to the file. |
+| JSON only | The coding bytes were saved without an NCD export. |
+| info | The snapshot includes version information only. |
+| Check VIN | The backup has no valid vehicle identifier. |
+| Check NCD | The file is missing, damaged, unsupported or inconsistent with its manifest. |
+
+Select a row for
 **Verify** (read-only comparison of coding bytes and exact CAFD versions) · **Dry run** (writes nothing) · **Restore (needs signer)** — it
 refuses a backup from a different VIN, but a wiped/default CAFD (the state right after a flash) is expected
 and allowed. The Restore button requires a working authorized signer. **Open folder** shows the manifest,
@@ -148,7 +248,9 @@ Upstream recommends **E-Sys or ISTA** for service recovery and reports cases whe
 succeed while leaving some functions improperly coded.
 
 - **Verify coding** — read-only. Compares each coding DID and every expected CAFD identifier and version to the backup.
-- **Dry run** — shows what a restore *would* write, DID by DID. Writes nothing, needs no signer.
+- **Dry run** compares the VIN and expected CAFD versions before previewing the saved coding blocks.
+  If the CAFD is missing or wiped, the preview stops and lists the required versions. The command line
+  returns exit code 3 in this case. A dry run writes nothing and does not test vehicle authorization.
 - **Restore coding (needs signer)** — runs the verified write sequence back to the car. It checks the **VIN**
   and refuses a different unit. A wiped/default CAFD (`FFFFFFFF`) can be present before restore. The installer
   reports whether the coding matches on read-back and whether the expected **CAFD** identifiers are present

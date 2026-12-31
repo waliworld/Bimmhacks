@@ -1,0 +1,63 @@
+:root { color-scheme: light; font: 16px/1.55 "Segoe UI", system-ui, sans-serif; color:#102443; background:#f3f6fb; --blue:#114fc8; --muted:#52647d; --line:#dae2ee; }
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body,p,h1,h2 { margin:0 }
+header { border-bottom:1px solid var(--line); background:white }
+.wrap { width:min(1040px,92%); margin:auto }
+header .wrap,.line,.buttons,.lock,#ticket { display:flex; align-items:center; gap:12px }
+header .wrap { min-height:76px }
+header strong { font-size:22px; letter-spacing:-.8px }
+.product { border-left:1px solid var(--line); padding-left:18px; margin-left:6px; color:var(--muted) }
+.lock { margin-left:auto; font-size:14px; gap:6px; color:#2c4a69 }
+main { padding:clamp(26px,7vh,80px) 0 20px }
+p { color:var(--muted) }
+.eyebrow { font-size:12px; font-weight:750; letter-spacing:1.7px; color:var(--blue); text-transform:uppercase }
+h1 { font-size:clamp(32px,4vw,44px); line-height:1.16; letter-spacing:-1.6px; margin:9px 0 12px }
+h2 { font-size:22px; letter-spacing:-.5px; margin-bottom:6px; line-height:1.3 }
+#intro { font-size:17px }
+.columns { display:grid; grid-template-columns:1.22fr 1fr; gap:24px; margin:34px 0 25px; align-items:start }
+section,aside { background:white; padding:clamp(22px,3vw,34px); border:1px solid var(--line); border-radius:18px; box-shadow:0 4px 12px #132c5905,0 14px 36px #132c5904; min-width:0 }
+.line { justify-content:space-between; margin-bottom:24px }
+#badge { display:inline-flex; align-items:center; gap:8px; font-size:13px; font-weight:650; color:#344f73; background:#eef3fa; border-radius:20px; padding:5px 12px }
+#badge::before { content:''; width:7px; height:7px; border-radius:50%; background:currentColor }
+#badge.wait { background:#fff2d5; color:#885507 }
+#badge.live { color:#056955; background:#def8ee }
+#clock { font-size:15px; color:var(--muted); font-variant-numeric:tabular-nums }
+.buttons { flex-wrap:wrap; margin-top:26px }
+button,input,select { font:inherit; background:white; border:1px solid #bccadd; border-radius:9px; min-height:44px; color:inherit }
+button { cursor:pointer; font-weight:650; border-color:transparent; background:var(--blue); color:white; padding:11px 20px }
+button:hover { background:#113f97 }
+button:disabled { opacity:.62; cursor:wait }
+button.secondary { color:#243c5d; border-color:#c8d3e3; background:#fff }
+button.secondary:hover { background:#f4f7fd }
+#cancel { color:#9c293b }
+:focus-visible { outline:3px solid #5b9afe; outline-offset:3px }
+#ticket { margin-top:24px; justify-content:space-between; border:1px solid #c1d8ff; background:#f0f6ff; border-radius:12px; padding:16px }
+#copy { padding:6px 12px; min-height:38px; font-size:14px }
+#code,input { font-family:Consolas,"DejaVu Sans Mono",monospace; font-size:clamp(21px,2.55vw,30px); letter-spacing:1px }
+#code { color:#123f91; font-weight:bold; white-space:nowrap }
+input,select { padding:9px 12px; width:100%; min-width:0 }
+input[type=password] { font-size:18px }
+label { display:block; margin:22px 0 8px; font-size:14px; font-weight:650 }
+#checks label,.answer { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:12px 0; font-size:15px; font-weight:500 }
+#checks select { width:120px; font-size:14px; flex-shrink:0 }
+.answer strong { color:var(--blue) }
+#hint,.privacy,footer { font-size:14px }
+.privacy,#notes { border-top:1px solid var(--line); margin-top:24px; padding-top:18px }
+.privacy p { margin-top:4px }
+#notes label { margin-top:0 }
+#send { margin-top:10px; font-size:14px }
+#sent { color:#056955; margin-left:8px; font-size:14px }
+#note { margin-top:18px; color:#13478a; background:#eef5ff; border-radius:10px; padding:14px }
+.feedback:not(:empty) { margin-top:14px; font-size:14px; color:#863643 }
+footer { text-align:center; color:var(--muted) }
+footer span { padding:0 7px }
+@media (max-width:800px) {
+  .columns { grid-template-columns:1fr; gap:18px; margin-top:24px }
+  .product { display:none }
+  #ticket { flex-wrap:wrap }
+  header .wrap { min-height:64px }
+  header strong { font-size:19px }
+  .lock { font-size:12px }
+  footer { font-size:12px }
+}

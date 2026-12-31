@@ -31,11 +31,13 @@ BimmerUtility backup for the same bytes, so it drops straight into Autel / E-Sys
     python coding_backup.py restore  --backup <file.json> --confirm-restore [--dry-run] [--gateway auto] ...
 
 Reuses the bundled idrive7-8-ssh-root 'mgu7' package; needs the `cryptography` package it needs.
-Exit 0 on success, 1 on failure, 2 on a refused/guarded restore.
+Exit 0 on success, 1 on failure, 2 on a refused restore. Restore returns 3
+when the dry run finds a missing CAFD or the write cannot confirm CAFD recovery.
 """
 import argparse
 import binascii
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -597,25 +599,54 @@ def inspect_ncd(path, backup=None):
 
 def check_flash_backup(backup_json, vin):
     """Refuse an automatic flash unless the backup contains a usable NCD for the selected vehicle."""
-    snap = load_backup(backup_json)
-    if snap.get('vin') != vin.upper():
+    return validate_backup_files(backup_json, load_backup(backup_json), vin)
+
+
+def validate_backup_files(backup_json, snap, vin):
+    """Check all recorded CAFDs against the NCD set without contacting a vehicle."""
+    if not VIN_RE.fullmatch((vin or '').upper()) or snap.get('vin') != vin.upper():
         raise CodingError('The backup VIN could not be confirmed for the selected car.')
     protocol = snap.get('ncd_protocol')
-    if not snap.get('ncd_captured') or protocol not in ('confirmed', 'external'):
+    if snap.get('ncd_captured') is not True or protocol not in ('confirmed', 'external'):
         raise CodingError('The backup has no usable .ncd. Keep the snapshot and obtain a complete coding backup.')
-    cafds = {_coding_cafd(snap)} if protocol == 'confirmed' else _backup_cafds(snap)
-    want = _coding_from_backup(snap) if protocol == 'confirmed' else None
-    for path in ncd_files(backup_json):
+    expected = _backup_cafds(snap)
+    want = _coding_from_backup(snap)
+    if not expected or len(expected) != len(snap['cafd']):
+        raise CodingError('The backup has missing or ambiguous CAFD versions.')
+    if protocol == 'confirmed' and (not want or expected != {_coding_cafd(snap)}):
+        raise CodingError('This capture does not cover every CAFD in the backup. Keep the original files.')
+    files = ncd_files(backup_json)
+    # Older external manifests did not list the exported file. Never accept an
+    # unlisted second file or hand an ambiguous directory to a coding tool.
+    declared = snap.get('ncd_files')
+    if declared is not None and not (protocol == 'external' and declared == []):
+        if not isinstance(declared, list) or not all(isinstance(name, str) for name in declared):
+            raise CodingError('Invalid NCD file list in the backup manifest.')
+        if sorted(declared) != [os.path.basename(p) for p in files]:
+            raise CodingError('The NCD file list differs from the backup manifest.')
+    hashes = snap.get('ncd_sha256')
+    if hashes is not None and (not isinstance(hashes, dict) or set(hashes) != {os.path.basename(p) for p in files}):
+        raise CodingError('The NCD checksums do not cover this file set.')
+    error = 'No intact .ncd set matches all saved CAFD versions and coding data. Keep the original backup.'
+    if len(files) != len(expected):
+        raise CodingError(error)
+    remaining = expected.copy()
+    for path in files:
         try:
-            with open(path, encoding='ascii') as stream:
-                ncd = srec.parse_ncd(stream.read())
-        except (OSError, ValueError, srec.SrecError):
-            continue
-        if (ncd['cafd_id'], ncd['version']) not in cafds or not ncd['did_data']:
-            continue
-        if want is None or (ncd['record_count_verified'] and ncd['did_data'] == want):
-            return protocol
-    raise CodingError('No intact .ncd matches the coding backup and its CAFD. Take a new backup before flashing.')
+            with open(path, 'rb') as stream:
+                data = stream.read()
+            ncd = srec.parse_ncd(data.decode('ascii'))
+            if hashes is not None and hashlib.sha256(data).hexdigest() != hashes[os.path.basename(path)]:
+                raise CodingError('The NCD file has changed since capture. Keep the original backup.')
+        except (OSError, ValueError, srec.SrecError) as exc:
+            raise CodingError(error) from exc
+        pair = ncd['cafd_id'], ncd['version']
+        if pair not in remaining or not ncd['did_data'] or not ncd['record_count_verified']:
+            raise CodingError(error)
+        if want and pair == _coding_cafd(snap) and ncd['did_data'] != want:
+            raise CodingError(error)
+        remaining.remove(pair)
+    return protocol
 
 
 def _read_vin(client):
@@ -657,16 +688,17 @@ def _match_gate(backup, expected_cafds, client, log):
     installed = {record for record in records if not _is_wiped_cafd(record[0])}
 
     if not installed:
-        # the car's coding identifier is wiped/default (post-flash). This is the restore scenario: proceed.
-        log('The head unit coding identifier reads as wiped/default (%s) - the expected state after a flash. '
-            'Restoring the backup\'s coding%s.'
-            % (', '.join(sorted(live_cafd)) or 'absent', ' for VIN ' + car_vin if car_vin else ''))
-        return live_cafd
+        log('VIN %s matches. The head unit reports a wiped or missing CAFD (%s).'
+            % (car_vin, ', '.join(sorted(live_cafd)) or 'absent'))
+        log('The backup requires %s. The NCD alone cannot confirm CAFD recovery.'
+            % ', '.join(_cafd_labels(expected_cafds)))
+        return live_cafd, False
     if not expected_cafds <= installed:
         raise CodingError('The installed CAFD versions do not match the backup. The head unit reports %s. '
                           'The backup requires %s.' % (', '.join(_cafd_labels(installed)),
                                                      ', '.join(_cafd_labels(expected_cafds))))
-    return live_cafd
+    log('VIN %s and all expected CAFD versions match the backup.' % car_vin)
+    return live_cafd, True
 
 
 def default_security_key():
@@ -728,10 +760,15 @@ def restore(backup, gateway='auto', mgu_ip=None, log=print, dry_run=False, confi
     client, gw, _ = _open_client(gateway, mgu_ip, backup.get('vin'), log)
     report = {'written': [], 'failed': [], 'dry_run': dry_run}
     try:
-        cafd_before = _match_gate(backup, expected_cafds, client, log)
-        log('Backup matches this car (VIN; a wiped/default CAFD after a flash is expected) - %d coding DIDs.'
-            % len(did_data))
+        cafd_before, cafd_matched = _match_gate(backup, expected_cafds, client, log)
+        report['cafd_before'] = sorted(cafd_before)
+        report['cafd_matched_before'] = cafd_matched
         if dry_run:
+            if not cafd_matched:
+                report['cafd_missing'] = _cafd_labels(expected_cafds)
+                log('Dry run incomplete. Confirm the original CAFD assignment before relying on this backup. '
+                    'Nothing was written to the car.')
+                return report
             for d in sorted(did_data):
                 log('  would write 0x%04X (%d bytes)' % (d, len(did_data[d])))
             report['written'] = ['0x%04X' % d for d in sorted(did_data)]
@@ -742,7 +779,6 @@ def restore(backup, gateway='auto', mgu_ip=None, log=print, dry_run=False, confi
         r = proto.write_coding(did_data, short_vin=short_vin)    # raises before any write if no key provider
         report['written'], report['failed'] = r['written'], r['failed']
         versions_after = r['cafd_versions_after']
-        report['cafd_before'] = sorted(cafd_before)
         report['cafd_after'] = r['cafd_after'] or []
         report['cafd_restored'] = None if versions_after is None else expected_cafds <= set(versions_after)
         report['cafd_versions_after'] = _cafd_labels(versions_after or [])
@@ -861,7 +897,9 @@ def main(argv=None):
         r = restore(bk, gateway=a.gateway, mgu_ip=a.mgu_ip, log=log, dry_run=a.dry_run, confirm=a.confirm_restore)
         if r['failed']:
             return 1
-        if not a.dry_run and r.get('cafd_restored') is not True:
+        if a.dry_run:
+            return 0 if r['cafd_matched_before'] else 3
+        if r.get('cafd_restored') is not True:
             return 3     # coding values written, but CAFD recovery was not confirmed
         return 0
     except CodingError as e:

@@ -9,3 +9,7 @@
 *.mgu binary
 *.so binary
 idrive7-apps/kit/renderd/prebuilt/mgu-renderd binary
+
+# Preserve unsigned iOS builds and export archives exactly on all platforms.
+downloads/ios/**/*.ipa binary
+downloads/ios/**/*.zip binary

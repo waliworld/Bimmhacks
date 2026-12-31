@@ -132,7 +132,7 @@ class OneClickCascade(unittest.TestCase):
         bi.find_node = lambda: 'node'; bi.find_ssh = lambda: 'ssh'
         bi.ip_from_key = lambda k: '169.254.26.51'; bi.newest_enrolled_key = lambda vin=None, strict=False: key
         bi.do_restore_coding = lambda log, bj, **k: self.ran.append('signer') or 0
-        bi.do_restore_coding_external = lambda log, bj, ncd, **k: self.ran.append('external')
+        bi.do_restore_coding_external = lambda log, bj, **k: self.ran.append('external')
 
     def run_oneclick(self):
         return bi.do_full_setup(lambda m: None, VIN, 'id8-bdc3', ['backup', 'flash', 'restore', 'store'])
