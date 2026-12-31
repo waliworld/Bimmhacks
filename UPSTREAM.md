@@ -181,9 +181,9 @@ This project bundles three upstream repositories, each copied unchanged except w
   does not check - flashing the wrong image partially writes the wrong regions and leaves the unit stuck on
   the blue programming screen. The CLI `root-flash` / `root-fix-key` now require an explicit `--arch`. Tests:
   `installer/tests/test_guards.py` (ArchDetection + the mismatch/missing-arch guards).
-- `tools/mgu-check/mgu-check.js` is a first-party, read-only on-car diagnostic (from the MGU Styles
-  tooling, part of this project — not third-party): run over SSH it reports on MGU Styles, the phone map
-  on the cluster (Maps on cluster) and the cluster renderer, for the first drives of a release. It only
+- `tools/mgu-check/mgu-check.js` is a first-party, read-only on-car diagnostic (part of this project — not
+  third-party): run over SSH it reports on the phone map on the cluster (Maps on cluster) and the cluster
+  renderer, for the first drives of a release. It no longer looks for any cluster app. It only
   reads the unit (files + the renderer's status socket as a client that draws nothing), writes nothing,
   and always exits 0 with a report (2 on a bad argument). The installer stages and runs it via
   `do_mgu_check` (App Store tab button and the `mgu-check` CLI action); paths can be overridden with the

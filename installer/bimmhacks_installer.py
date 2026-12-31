@@ -1064,9 +1064,9 @@ MGUCHECK_REMOTE = '/var/opt/bimmhacks-check'    # where mgu-check.js is staged o
 
 
 def do_mgu_check(ssh, ip, key, log=print):
-    """Run the read-only on-car cluster / MGU Styles check (mgu-check.js) over SSH and show its report.
+    """Run the read-only on-car cluster check (mgu-check.js) over SSH and show its report.
     It only READS the head unit (its files, and the cluster renderer's status socket as a client that
-    draws nothing); it writes nothing on the car. From the MGU Styles session; see tools/mgu-check/.
+    draws nothing); it writes nothing on the car. See tools/mgu-check/.
     -> (exit code, output)."""
     if not os.path.isfile(MGUCHECK_JS):
         raise InstallerError('The cluster check script is missing (expected %s).' % MGUCHECK_JS)
@@ -1075,7 +1075,7 @@ def do_mgu_check(ssh, ip, key, log=print):
     car = Car(ssh, ip, key, log=log)
     try:
         test_connection(car, log)
-        log('Running the read-only cluster / MGU Styles check on the head unit (changes nothing) ...')
+        log('Running the read-only cluster check on the head unit (changes nothing) ...')
         car.run('mkdir -p %s' % MGUCHECK_REMOTE, echo=False)
         with open(MGUCHECK_JS, 'rb') as fh:
             data = fh.read()
@@ -2433,7 +2433,7 @@ def run_gui():
     def on_mgu_check():
         _, key, ip, _ = conn_values()
         start(lambda: do_mgu_check(need_ssh(), ip, key, log),
-              'Cluster / MGU Styles check done - read the OK / NO verdict lines in the log above.')
+              'Cluster check done - read the OK / NO verdict lines in the log above.')
     sr = row(c2, pady=(10, 4))
     button(sr, 'Test connection', on_test)
     button(sr, 'Install the App Store', on_store, style='Accent.TButton')
@@ -2445,10 +2445,10 @@ def run_gui():
              'it and "Install anyway" skips a check an older / base unit can misread.')
     sr3 = row(c2, pady=(2, 4))
     button(sr3, 'Install anyway (coding already restored)', on_force_store)
-    para(c2, 'Cluster check (read-only): reports MGU Styles, the phone map on the cluster and the cluster '
-             'renderer - for the first drives of a new release. Changes nothing on the car.')
+    para(c2, 'Cluster check (read-only): reports the phone map on the cluster and the cluster renderer - '
+             'for the first drives of a new release. Changes nothing on the car.')
     sr4 = row(c2, pady=(2, 12))
-    button(sr4, 'Check cluster / MGU Styles', on_mgu_check)
+    button(sr4, 'Check cluster', on_mgu_check)
 
     # ---- right: add sources to the car's Store ----------------------------------------------------
     c2b = card(r2c)

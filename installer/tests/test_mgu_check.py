@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The on-car cluster / MGU Styles check (do_mgu_check), against a fake head unit:
+"""The on-car cluster check (do_mgu_check), against a fake head unit:
 
     python3 installer/tests/test_mgu_check.py
 
@@ -9,6 +9,7 @@ What is proven here (no car, no network):
   - it only reads the car: the commands it sends are mkdir, cat (stage our own script) and node - nothing that
     changes head-unit state
   - a non-zero run, a bad-argument exit 2, and a missing script are each a clear error
+  - the check carries no app integration (no app ID, no app name), so the report has no app lines
 """
 import os
 import subprocess
@@ -21,10 +22,14 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, 'installer'))
 
 import bimmhacks_installer as bi          # noqa: E402
+import re                                 # noqa: E402
 
-REPORT = ('== mgu-check 1.0.0 - 2026-01-01T00:00:00.000Z\n\n'
+# The removed app integration, spelled in parts so this file does not repeat the name it guards against.
+APP_RE = re.compile('mgu' + r'[ _-]?' + 'styles|wali' + '_mgu', re.IGNORECASE)
+
+REPORT = ('== mgu-check 1.1.0 - 2026-01-01T00:00:00.000Z\n\n'
           'OK   cluster renderer answering (id7)\n'
-          'OK   MGU Styles installed, 0.10.3\n')
+          'OK   Maps on cluster running: phone map showing (cluster map switched off)\n')
 
 
 class ScriptedCar:
@@ -53,6 +58,13 @@ class ScriptedCar:
 
 
 class MguCheckScript(unittest.TestCase):
+    def test_no_app_integration(self):
+        """The check no longer looks for the app: no app ID, no app name, no app client in the source."""
+        js = os.path.join(REPO, 'tools', 'mgu-check', 'mgu-check.js')
+        with open(js, encoding='utf-8') as f:
+            src = f.read()
+        self.assertIsNone(APP_RE.search(src), 'mgu-check.js must not reference the removed app integration')
+
     def test_script_runs_standalone(self):
         js = os.path.join(REPO, 'tools', 'mgu-check', 'mgu-check.js')
         self.assertTrue(os.path.isfile(js), 'mgu-check.js must ship under tools/mgu-check/')
@@ -89,7 +101,8 @@ class DoMguCheck(unittest.TestCase):
         lines = []
         code, out = bi.do_mgu_check('ssh', '169.254.36.47', self.key, log=lines.append)
         self.assertEqual(code, 0)
-        self.assertIn('MGU Styles installed', out)
+        self.assertIn('Maps on cluster running', out)
+        self.assertIsNone(APP_RE.search(out), 'the report must not mention the removed app integration')
         cmds = car['car'].cmds
         self.assertTrue(any('node mgu-check.js' in c for c in cmds), 'it must run the check with node')
         self.assertTrue(any(c.startswith('cat >') and 'bimmhacks-check' in c for c in cmds), 'it must stage the script')
