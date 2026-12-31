@@ -18,20 +18,29 @@ This project bundles three upstream repositories, each copied unchanged except w
 ## 2. `tools/idrive7-8-ssh-root/` — root access over ENET
 
 - **Repository:** https://github.com/cauliflowermossgrape/idrive7-8-ssh-root
-- **Commit:** `6d4928e6dca9812e7882318afdd7cba9840c2d62` (2026-11-13). Previously `1d3ba60`; this re-sync
-  brings their new work: `mgu7/preflight.py` (a read-only coding backup before flashing — scans the
-  coding store 0x3000-0x3FFF + identification over ENET, reads twice and verifies, writes
+- **Commit:** `25ec75ac59e1ca07b81ee07f5030afb26c8bb887` (2026, upstream `main` HEAD). Previously
+  `6d4928e` (which, with the `e1d0bdd` guard cherry-picked on top, was the prior vendored base). The
+  base `6d4928e` had already brought: `mgu7/preflight.py` (a read-only coding backup before flashing —
+  scans the coding store 0x3000-0x3FFF + identification over ENET, reads twice and verifies, writes
   `coding_MGU.txt` + a `RESTORE.txt` that steers restore to VO / code-by-FA re-coding, issue #10),
   the `enter-prog` / `exit-prog` recovery commands (`mgu7/diag.exit_programming`,
   `flash.run(stop_after=)`) for a unit stuck on the blue programming screen, and the removal of the
-  interactive y/n prompts (the tool is driven non-interactively here). Their GUI redesign is vendored
-  but unused — the Bimmhacks installer is the front end.
+  interactive y/n prompts (the tool is driven non-interactively here).
+- **This re-sync (`6d4928e` → `25ec75a`)** brings four upstream commits:
+  - `e1d0bdd` — flash stops at frame 17 when the HU refuses programming mode (already cherry-picked into
+    the prior base; now pulled in cleanly, `mgu7/flash.py` + `tests/test_flash_prog_abort.py` unchanged).
+  - `ed80194`, `b81ee6b` — README-only (B&W/surround audio faults after flashing, issue #73; recommend
+    E-Sys over BimmerCode for coding backup/restore).
+  - `25ec75a` — **ENET discovery fix (issue #99)** + a GUI window-overflow fix (#106). The discovery fix
+    is the one that matters here: `mgu7/discovery.py` read each Windows adapter address **little-endian**
+    (`struct.unpack_from('<I', ...)`), reversing the octets so per-adapter directed broadcasts went out
+    as garbage (e.g. `192.168.0.43/24` → `43.0.168.255`) and only the hardcoded link-local fallback ever
+    reached the car. Now read big-endian (`'>I'`), loopback excluded, with `no_gateway_hint()` /
+    `interface_ipv4s()` wired into `ssh_enable.py` for a targeted "no ENET gateway responded" diagnostic,
+    and a new `tests/test_discovery.py`. This reaches our users because the installer runs the root step
+    with `gateway='auto'` (no `--gateway`), so the tool self-discovers. The GUI redesign/overflow fix is
+    vendored but unused — the Bimmhacks installer is the front end.
 - **Licence:** The Unlicense (public domain) — `tools/idrive7-8-ssh-root/LICENSE`.
-- **Follow-up review:** Upstream `main` at `b81ee6b` has three commits after the vendored base.
-  The programming-mode refusal guard and simulated regression tests from `e1d0bdd` are vendored.
-  The other two commits update the upstream README files. They document audio symptoms after
-  partial coding recovery and recommend E-Sys or ISTA for service recovery. The upstream backup
-  implementation is unchanged and upstream provides no `.ncd` writer.
 - The base copy excludes `build/`, `dist/`, `data/enrollments/`, `data/logs/` and caches. The
   shared flash assets in `data/assets/` are kept (the tool needs them). Per-car SSH keys the tool
   writes to `data/enrollments/<VIN>/` are never committed or shipped.

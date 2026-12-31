@@ -6,7 +6,7 @@ covered here: there is a **read-only** `ios/` Pocket app in this same repo (its 
 separate repo `waliworld/beemhacksios`.
 
 **Repo:** `waliworld/Bimmhacks` · **dev branch:** `claude/friendly-mccarthy-mq2sgj` (branch here; push
-only here without explicit permission) · **current `VERSION`:** `1.33.0`
+only here without explicit permission) · **current `VERSION`:** `1.33.1`
 (`installer/bimmhacks_installer.py:38`).
 
 ---
@@ -174,27 +174,24 @@ Node Tuner/PID tests under `idrive7-apps/kit/tools/`.
 
 ---
 
-## 9. Pending work (identified but not yet applied)
+## 9. Recent & pending upstream work
 
-**Re-sync `tools/idrive7-8-ssh-root/` from upstream `6d4928e` → `25ec75a`** to pull in a real Windows
-bug fix:
+**DONE in v1.33.1 — re-synced `tools/idrive7-8-ssh-root/` `6d4928e` → `25ec75a`** to pull in a real
+Windows bug fix:
 
-- **`25ec75a` "ENET discovery (#99)"** fixes `mgu7/discovery.py windows_broadcast_addresses()`, which
-  read each Windows adapter address **little-endian** (reversing octets, e.g. `192.168.0.43/24` →
-  `43.0.168.255`), so per-adapter directed broadcasts went to garbage and only the hardcoded link-local
-  fallback reached the car. Fix: big-endian read, drop loopback, add `no_gateway_hint()` /
-  `interface_ipv4s()` for a targeted "no car found" diagnostic; wired into `ssh_enable.py`; adds
-  `tests/test_discovery.py`. **This reaches our users** because the installer runs the root step with
-  `gateway='auto'` (no `--gateway`), so the tool self-discovers. (A GUI overflow fix `#106` in the same
-  commit is vendored-but-unused — our installer is the front end.)
-- `ed80194`, `b81ee6b` are README-only (audio faults after flashing; prefer E-Sys over BimmerCode).
+- **`25ec75a` "ENET discovery (#99)"** fixed `mgu7/discovery.py`, which read each Windows adapter address
+  **little-endian** (reversing octets, e.g. `192.168.0.43/24` → `43.0.168.255`), so per-adapter directed
+  broadcasts went to garbage and only the hardcoded link-local fallback reached the car. Fix: big-endian
+  read, drop loopback, add `no_gateway_hint()` / `interface_ipv4s()` for a targeted "no car found"
+  diagnostic; wired into `ssh_enable.py`; adds `tests/test_discovery.py`. **This reaches our users**
+  because the installer runs the root step with `gateway='auto'` (no `--gateway`), so the tool
+  self-discovers. (A GUI overflow fix `#106` in the same commit is vendored-but-unused — our installer is
+  the front end.) `ed80194`/`b81ee6b` (README) and `e1d0bdd` (the frame-17 guard, already cherry-picked)
+  came in cleanly with the re-sync. `flash.py` + `test_flash_prog_abort.py` were unchanged.
 
-**Optional, same change:** `tools/mgu-store/mgu-install.js` upstream `ab4291c` fixes a parallel Windows
+**STILL PENDING / optional:** `tools/mgu-store/mgu-install.js` upstream `ab4291c` fixes a parallel Windows
 `ssh -b` "Invalid argument" bug — **low impact for us** because `do_store_install` passes `--host`, so
 the bind path is never taken. Include only as hardening, re-applying the two mgu-store local patches.
-
-Then bump `VERSION` (from `1.33.0` → `1.34.0`), update `UPSTREAM.md` pins, re-run the suite, rebuild the
-zips.
 
 `idrive7-apps` has 705 upstream commits but none touch the installer or the `MGU_NO_DOCKER` patch — out
 of scope for a desktop fix.

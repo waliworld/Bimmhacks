@@ -1,7 +1,8 @@
 # Bimmhacks for BMW iDrive 7 & 8
 
-**Desktop v1.33.0** combines the recovery checks, **OBD Reports** and **DME Services** in one window.
-This build fixes a startup freeze at some display scales. **View faults** opens the selected One-click backup.
+**Desktop v1.33.1** combines the recovery checks, **OBD Reports** and **DME Services** in one window.
+This point release re-syncs the bundled root tool for more reliable ENET auto-discovery on Windows
+(and a clearer message when no car is found). **View faults** opens the selected One-click backup.
 The [offline report viewer](CLIENT-GUIDE.md#obd-reports) compares TXT and JSON scans from the same VIN and module.
 Bimmhacks remains free. The [BMW service guide](docs/DME-SERVICES.md) explains official programming coverage and fees. No DME unlock or new native coding write is included.
 Look for the version beside the Bimmhacks logo. If you see the older interface, check which folder
